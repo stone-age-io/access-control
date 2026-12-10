@@ -1,7 +1,8 @@
 # Plan: the controller on an ESP32-S3
 
-> **Status: Phase 0 (the spike) is done on a PC.** A board is on order. Nothing
-> else is started. This file is the record of *why the work is scoped this way*
+> **Status: Phase 0 (the spike) is done on a PC.** A board is on order. Phase 2
+> is under way: the first slice (KV apply and the policy queries) is in
+> `internal/core`. This file is the record of *why the work is scoped this way*
 > and can be deleted once the phases land and the reference docs cover them.
 
 A work plan, not a reference. It covers running `access-controller` with full
@@ -134,6 +135,22 @@ Move the rules into a pure package (working name `internal/core`):
   status writer's retries, the offline cache file, metrics, the status page.
 - **Credentials and users through a getter.** The core reads them through a
   `Get(key)`, as the spike does, so Linux can keep a map and the board its log.
+
+Do it in slices, each a release that changes no behaviour and keeps every test
+green:
+
+1. **KV apply and the policy queries (done).** `core.Model` holds the parsed
+   maps and answers `Decide`, `ResolvePosture`, `ResolveArmState`, `Binding`
+   and the rest. `PolicyStore` keeps the lock, the watcher, the cache, metrics,
+   and logs what `Model.Apply` reports. It builds with TinyGo (239 KB).
+2. **The door state machine.** DPS, REX, grants, DOTL and `no_entry` as events
+   in, alarms and timers out. This is where the timer effect gets its shape.
+3. **Taps and commands.** The tap loop's decision and its effects, and the
+   command gates (refused while loading, posture override, aux outputs).
+4. **Aux inputs, fire and the area roll-up.**
+5. **The reconcilers' desired sets and the hold-eval tick.**
+6. **Credentials and users through `Get(key)`**, so the board can read them
+   from its log.
 
 Done when: the core package imports no driver, NATS, `sync` or wall-clock
 code; the existing controller tests pass (moved where they test rules); and the

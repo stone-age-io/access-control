@@ -6,17 +6,17 @@ package controller
 import (
 	"context"
 	"encoding/json"
-	"sort"
+	"errors"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
+	"github.com/stone-age-io/access-control/internal/core"
 	"github.com/stone-age-io/access-control/internal/logger"
 	"github.com/stone-age-io/access-control/internal/metrics"
 	"github.com/stone-age-io/access-control/internal/policy"
 	"github.com/stone-age-io/access-control/internal/policykv"
-	"github.com/stone-age-io/access-control/internal/statuskv"
 )
 
 // KV watch re-establishment backoff bounds. Vars (not consts) so tests can
@@ -34,35 +34,9 @@ func nextKVWatchBackoff(d time.Duration) time.Duration {
 	return d
 }
 
-// locationEntry pairs a location record with its parsed timezone (resolved once
-// on apply so the hot decision path never calls time.LoadLocation under the lock).
-type locationEntry struct {
-	location policykv.Location
-	loc      *time.Location
-}
-
-// Binding is the controller-side hardware view of a portal: which edge box drives
-// it and the *logical* relay/input indices on that box. Kept separate from
-// policy.Portal so the pure decision graph stays free of hardware concerns. The
-// model template (M3) maps these indices to physical lines.
-type Binding struct {
-	Controller      string
-	LockRelay       int
-	DpsInput        int
-	RexInput        int
-	HeldOpenSeconds int
-	ReaderAddress   int  // OSDP PD address of this portal's reader (reader=="osdp")
-	Maglock         bool // lock relay inverted: energize-to-lock (fail-safe maglock)
-	DpsInvert       bool // DPS contact sense inverted (normally-open door contact)
-	RexInvert       bool // REX contact sense inverted (normally-closed REX contact)
-	RexUnlock       bool // a REX press also pulses the lock, not just shunts the alarm
-	// Area membership (intrusion-lite). Area is the area code this portal belongs to
-	// (empty = none); while armed, a forced open escalates to an area intrusion
-	// alarm. DisarmOnGrant marks an entry door (a valid grant disarms Area — handled
-	// centrally by accessd, not the controller). Operational, never in policy.Decide.
-	Area          string
-	DisarmOnGrant bool
-}
+// Binding is a portal's hardware binding. It lives in core with the rest of the
+// policy model; the alias keeps this package's callers unchanged.
+type Binding = core.Binding
 
 // PolicyStore holds the whole-org policy graph in plain maps behind an RWMutex
 // and keeps it in sync with the ACC_POLICY KV bucket. Door-tap rates are low,
@@ -81,15 +55,8 @@ type PolicyStore struct {
 	log    *logger.Logger
 	m      *metrics.Metrics
 
-	mu             sync.RWMutex
-	locations      map[string]locationEntry
-	graph          policy.Policy
-	controllers    map[string]policykv.Controller // controller code -> controller (for model/location)
-	bindings       map[string]Binding             // portal code -> hardware binding
-	holidayRecords map[string]policykv.Holiday    // holiday id -> record (graph.Holidays is rebuilt from this)
-	auxInputs      map[string]policykv.AuxInput   // aux input code -> record
-	auxOutputs     map[string]policykv.AuxOutput  // aux output code -> record
-	areas          map[string]policykv.Area       // area code -> record
+	mu    sync.RWMutex
+	model *core.Model // the policy graph and its rules; guarded by mu
 
 	onChange func() // fired (off the lock) after each applied change and each sync
 
@@ -115,313 +82,133 @@ type PolicyStore struct {
 // cache, and start deciding before NATS is reachable.
 func NewPolicyStore(bindKV KVBinder, log *logger.Logger, m *metrics.Metrics) *PolicyStore {
 	return &PolicyStore{
-		bindKV:         bindKV,
-		log:            log.With("component", "policystore"),
-		m:              m,
-		locations:      make(map[string]locationEntry),
-		controllers:    make(map[string]policykv.Controller),
-		bindings:       make(map[string]Binding),
-		holidayRecords: make(map[string]policykv.Holiday),
-		auxInputs:      make(map[string]policykv.AuxInput),
-		auxOutputs:     make(map[string]policykv.AuxOutput),
-		areas:          make(map[string]policykv.Area),
-		graph: policy.Policy{
-			Schedules: make(map[string]policy.Schedule),
-			Portals:   make(map[string]policy.Portal),
-			Users:     make(map[string]policy.User),
-			Roles:     make(map[string]policy.Role),
-			Groups:    make(map[string]policy.AccessGroup),
-			Creds:     make(map[string]policy.Credential),
-			Holidays:  make(map[string]policy.HolidaySet),
-			Areas:     make(map[string]policy.Area),
-			Outputs:   make(map[string]policy.Output),
-		},
-		ready: make(chan struct{}),
+		bindKV: bindKV,
+		log:    log.With("component", "policystore"),
+		m:      m,
+		model:  core.NewModel(),
+		ready:  make(chan struct{}),
 	}
 }
 
-// Decide resolves the portal's location timezone and delegates to the pure
-// policy.Decide under a read lock. Effective posture is supplied by the caller
-// (standing value, possibly overridden by a runtime command).
+// The questions the runtime and the reconcilers ask of policy. Each is the
+// core.Model method of the same name, under the read lock; see there for the
+// rules.
+
+// Decide decides a tap. Effective posture is supplied by the caller (standing
+// value, possibly overridden by a runtime command).
 func (s *PolicyStore) Decide(posture, cred, portal string, atUTC time.Time) policy.Decision {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-
-	loc := time.UTC
-	if ap, ok := s.graph.Portals[portal]; ok {
-		if le, ok := s.locations[ap.Location]; ok && le.loc != nil {
-			loc = le.loc
-		}
-	}
-	return policy.Decide(&s.graph, loc, posture, cred, portal, atUTC)
+	return s.model.Decide(posture, cred, portal, atUTC)
 }
 
-// DecideCommandGrant delegates to the pure policy.DecideCommandGrant under a read
-// lock. Effective posture is supplied by the caller, as for Decide.
+// DecideCommandGrant decides a commanded grant at the given effective posture.
 func (s *PolicyStore) DecideCommandGrant(posture, portal string) policy.Decision {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return policy.DecideCommandGrant(&s.graph, posture, portal)
+	return s.model.DecideCommandGrant(posture, portal)
 }
 
-// ResolvePosture computes a portal's effective posture under one read lock:
-//
-//  1. a runtime command override (passed in; "" means none) wins;
-//  2. else, while the portal's auto_schedule window is open, its auto_posture;
-//  3. else the standing posture.
-//
-// source reports which of the three produced the posture (a statuskv.PostureSource*
-// constant), so the status shadow — and the UI — can mark a manual override or an
-// active scheduled posture distinctly from the standing state.
-//
-// It also reports whether the result is determinate. resolved=false means the
-// portal has an auto_schedule whose schedule record or timezone is not loaded yet
-// (e.g. mid reconnect re-sync): the returned posture is the safe standing value
-// (so the decision path stays fail-safe), but the physical-hold reconciler should
-// keep the previous hold rather than flap. An unknown portal resolves to ("",
-// standing, true) — Decide denies it regardless.
+// ResolvePosture computes a portal's effective posture, its source, and whether
+// it is determinate.
 func (s *PolicyStore) ResolvePosture(portal, override string, atUTC time.Time) (posture, source string, resolved bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-
-	if override != "" {
-		return override, statuskv.PostureSourceOverride, true
-	}
-	ap, ok := s.graph.Portals[portal]
-	if !ok {
-		return "", statuskv.PostureSourceStanding, true
-	}
-	if ap.AutoSchedule != "" {
-		sched, schedOK := s.graph.Schedules[ap.AutoSchedule]
-		le, locOK := s.locations[ap.Location]
-		if !schedOK || !locOK || le.loc == nil {
-			return ap.Posture, statuskv.PostureSourceStanding, false // configured but unresolved: keep previous hold
-		}
-		if policy.ScheduleOpen(sched, le.loc, atUTC, s.graph.Holidays[ap.Location]) {
-			return ap.AutoPosture, statuskv.PostureSourceScheduled, true
-		}
-	}
-	return ap.Posture, statuskv.PostureSourceStanding, true
+	return s.model.ResolvePosture(portal, override, atUTC)
 }
 
-// ResolveArmState computes an area's effective arm-state under one read lock, the
-// arming analogue of ResolvePosture:
-//
-//  1. a durable arm_override (on the area record; "" means none) wins;
-//  2. else, while the area's auto_schedule window is open, its auto_arm;
-//  3. else the standing arm (empty ⇒ disarmed).
-//
-// source reports which of the three produced it (a statuskv.PostureSource*
-// constant). resolved is false only when an auto_schedule is configured but its
-// schedule/timezone is not loaded yet — armed is then the safe standing value, but
-// the caller should keep the previous shadow rather than flap during a re-sync.
-//
-// Fail-safe direction is the INVERSE of access: an unknown/dangling/unresolved
-// area must never spuriously arm (a false arm storms alarms), so everything
-// uncertain falls back to standing, default disarmed. An unknown area is disarmed.
+// ResolveArmState computes an area's effective arm-state, its source, and
+// whether it is determinate.
 func (s *PolicyStore) ResolveArmState(areaCode string, atUTC time.Time) (armed bool, source string, resolved bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-
-	a, ok := s.areas[areaCode]
-	if !ok {
-		return false, statuskv.PostureSourceStanding, true // unknown area: disarmed
-	}
-	if a.ArmOverride != "" {
-		return a.ArmOverride == "armed", statuskv.PostureSourceOverride, true
-	}
-	standing := a.Arm == "armed"
-	if a.AutoSchedule != "" {
-		sched, schedOK := s.graph.Schedules[a.AutoSchedule]
-		le, locOK := s.locations[a.Location]
-		if !schedOK || !locOK || le.loc == nil {
-			return standing, statuskv.PostureSourceStanding, false // configured but unresolved: keep previous
-		}
-		if policy.ScheduleOpen(sched, le.loc, atUTC, s.graph.Holidays[a.Location]) {
-			return a.AutoArm == "armed", statuskv.PostureSourceScheduled, true
-		}
-	}
-	return standing, statuskv.PostureSourceStanding, true
+	return s.model.ResolveArmState(areaCode, atUTC)
 }
 
-// FAISuppress reports whether a location suppresses alarm emission while its fire
-// input is active (locations.fai_suppress). Suppression is the norm — forced/held
-// alarms during an evacuation are false alarms — but it is opt-out per site: an
-// install whose FACP asserts spuriously, or one that wants intrusion reporting to
-// continue through an evacuation, turns it off.
-//
-// An unknown (not-yet-synced) location reads as true, matching the field's intended
-// default and the unconditional behaviour this replaced: while fire is asserted,
-// stay quiet unless a site has explicitly said otherwise.
+// FAISuppress reports whether a location suppresses alarms while its fire input
+// is active.
 func (s *PolicyStore) FAISuppress(location string) bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	le, ok := s.locations[location]
-	if !ok {
-		return true
-	}
-	return le.location.FAISuppress
+	return s.model.FAISuppress(location)
 }
 
-// Area returns a copy of the area and whether it is known (for its location).
+// Area returns a copy of the area and whether it is known.
 func (s *PolicyStore) Area(code string) (policykv.Area, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	a, ok := s.areas[code]
-	return a, ok
+	return s.model.Area(code)
 }
 
-// AreasForController returns the areas this controller participates in — those
-// with at least one member point (aux_input OR portal) whose controller relation
-// points at this box. The AreaManager uses it to decide which areas' shadows this
-// box writes. Returns a fresh slice each call.
+// AreasForController returns the areas this controller participates in.
 func (s *PolicyStore) AreasForController(controllerCode string) []policykv.Area {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	if controllerCode == "" {
-		return nil
-	}
-	member := make(map[string]struct{})
-	for _, ai := range s.auxInputs {
-		if ai.Controller == controllerCode && ai.Area != "" {
-			member[ai.Area] = struct{}{}
-		}
-	}
-	for _, b := range s.bindings {
-		if b.Controller == controllerCode && b.Area != "" {
-			member[b.Area] = struct{}{}
-		}
-	}
-	var out []policykv.Area
-	for code := range member {
-		if a, ok := s.areas[code]; ok {
-			out = append(out, a)
-		}
-	}
-	return out
+	return s.model.AreasForController(controllerCode)
 }
 
-// AreaControllers returns the sorted, distinct set of controller codes with a
-// member point (aux_input OR portal) in the given area — the full participant set
-// ("peers"). Each controller stamps this into its arm shadow so the console can
-// tell "all participants armed" from "a participant never reported." Returns a
-// fresh slice.
+// AreaControllers returns the sorted controller codes with a member point in
+// the area.
 func (s *PolicyStore) AreaControllers(areaCode string) []string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	set := make(map[string]struct{})
-	for _, ai := range s.auxInputs {
-		if ai.Area == areaCode && ai.Controller != "" {
-			set[ai.Controller] = struct{}{}
-		}
-	}
-	for _, b := range s.bindings {
-		if b.Area == areaCode && b.Controller != "" {
-			set[b.Controller] = struct{}{}
-		}
-	}
-	out := make([]string, 0, len(set))
-	for c := range set {
-		out = append(out, c)
-	}
-	sort.Strings(out) // stable peers list so identical state doesn't churn the shadow
-	return out
+	return s.model.AreaControllers(areaCode)
 }
 
-// AuxInputMeta returns an aux input's area code and point type, looked up at trip
-// time so a config change needs no re-arm. ok is false for an unknown input.
+// AuxInputMeta returns an aux input's area code and point type.
 func (s *PolicyStore) AuxInputMeta(code string) (area, pointType string, ok bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	ai, ok := s.auxInputs[code]
-	if !ok {
-		return "", "", false
-	}
-	return ai.Area, ai.PointType, true
+	return s.model.AuxInputMeta(code)
 }
 
-// Portal returns a copy of the portal and whether it is known. The tap loop uses
-// it to resolve the standing posture, the type, and the location (for subjects).
+// Portal returns a copy of the portal and whether it is known.
 func (s *PolicyStore) Portal(code string) (policy.Portal, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	ap, ok := s.graph.Portals[code]
-	return ap, ok
+	return s.model.Portal(code)
 }
 
 // PortalsForController returns the portals bound to the given controller code.
-// The portal reconciler uses it to decide which readers/locks this box arms;
-// binding lives in policy (central), so reassigning a portal to another box takes
-// effect without a controller restart. Returns a fresh slice each call.
 func (s *PolicyStore) PortalsForController(controllerCode string) []policy.Portal {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	var out []policy.Portal
-	for code, b := range s.bindings {
-		if b.Controller != controllerCode {
-			continue
-		}
-		if ap, ok := s.graph.Portals[code]; ok {
-			out = append(out, ap)
-		}
-	}
-	return out
+	return s.model.PortalsForController(controllerCode)
 }
 
-// Binding returns a portal's hardware binding (relay/input indices) and whether
-// it is known. The runtime/drivers use it to resolve which physical lines to
-// drive (via the controller's model template).
+// Binding returns a portal's hardware binding and whether it is known.
 func (s *PolicyStore) Binding(code string) (Binding, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	b, ok := s.bindings[code]
-	return b, ok
+	return s.model.Binding(code)
 }
 
-// Controller returns a controller record (for its model/location) and whether it
-// is known.
+// Controller returns a controller record and whether it is known.
 func (s *PolicyStore) Controller(code string) (policykv.Controller, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	c, ok := s.controllers[code]
-	return c, ok
+	return s.model.Controller(code)
 }
 
-// AuxInputsForController returns the aux inputs bound to the given controller
-// code. The AuxManager uses it to decide which input lines this box arms. Returns
-// a fresh slice each call.
+// AuxInputsForController returns the aux inputs bound to the given controller code.
 func (s *PolicyStore) AuxInputsForController(controllerCode string) []policykv.AuxInput {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	var out []policykv.AuxInput
-	for _, ai := range s.auxInputs {
-		if ai.Controller == controllerCode {
-			out = append(out, ai)
-		}
-	}
-	return out
+	return s.model.AuxInputsForController(controllerCode)
 }
 
 // AuxOutputsForController returns the aux outputs bound to the given controller code.
 func (s *PolicyStore) AuxOutputsForController(controllerCode string) []policykv.AuxOutput {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	var out []policykv.AuxOutput
-	for _, ao := range s.auxOutputs {
-		if ao.Controller == controllerCode {
-			out = append(out, ao)
-		}
-	}
-	return out
+	return s.model.AuxOutputsForController(controllerCode)
 }
 
-// AuxOutput returns an aux output record (for its pulse default) and whether it
-// is known.
+// AuxOutput returns an aux output record and whether it is known.
 func (s *PolicyStore) AuxOutput(code string) (policykv.AuxOutput, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	ao, ok := s.auxOutputs[code]
-	return ao, ok
+	return s.model.AuxOutput(code)
 }
 
 // SetOnChange registers a callback fired (off the store lock) after each applied
@@ -635,20 +422,7 @@ func (s *PolicyStore) Ready() bool {
 func (s *PolicyStore) Counts() map[string]int {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return map[string]int{
-		"portals":     len(s.graph.Portals),
-		"credentials": len(s.graph.Creds),
-		"users":       len(s.graph.Users),
-		"roles":       len(s.graph.Roles),
-		"groups":      len(s.graph.Groups),
-		"schedules":   len(s.graph.Schedules),
-		"holidays":    len(s.holidayRecords),
-		"bindings":    len(s.bindings),
-		"controllers": len(s.controllers),
-		"auxInputs":   len(s.auxInputs),
-		"auxOutputs":  len(s.auxOutputs),
-		"areas":       len(s.areas),
-	}
+	return s.model.Counts()
 }
 
 // Resync forces the watcher to re-establish. A NATS reconnect can leave the
@@ -791,299 +565,35 @@ func (s *PolicyStore) consumeUpdates(ctx context.Context, watcher jetstream.KeyW
 	}
 }
 
-// apply parses one KV record and writes it into the matching map under the
-// write lock. A parse error keeps the previous value for that key (fail-safe).
-// Returns true when the record was applied — the caller uses this to mirror only
-// genuinely-applied entries into the offline cache. It takes s.mu itself, so
-// callers (the watch loop and the cache-replay boot path) must NOT hold it.
+// apply parses one KV record into the model under the write lock. A parse error
+// keeps the previous value for that key (fail-safe). Returns true when the record
+// was applied — the caller uses this to mirror only genuinely-applied entries
+// into the offline cache. It takes s.mu itself, so callers (the watch loop and
+// the cache-replay boot path) must NOT hold it.
 func (s *PolicyStore) apply(key string, value []byte) bool {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-
+	applied, err := s.model.Apply(key, value)
+	s.mu.Unlock()
 	switch {
-	case strings.HasPrefix(key, policykv.PrefixLocation):
-		var w policykv.Location
-		if !s.unmarshal(key, value, &w) {
-			return false
-		}
-		loc, err := time.LoadLocation(w.Timezone)
-		if err != nil {
-			s.log.Error("policystore: bad timezone, using UTC", "location", w.Code, "tz", w.Timezone, "error", err)
-			loc = time.UTC
-		}
-		s.locations[w.Code] = locationEntry{location: w, loc: loc}
-		s.rebuildHolidays() // the location->calendar mapping feeds the holiday sets
-
-	case strings.HasPrefix(key, policykv.PrefixSched):
-		var w policykv.Schedule
-		if !s.unmarshal(key, value, &w) {
-			return false
-		}
-		s.graph.Schedules[w.Code] = toSchedule(w)
-
-	case strings.HasPrefix(key, policykv.PrefixPortal):
-		var w policykv.Portal
-		if !s.unmarshal(key, value, &w) {
-			return false
-		}
-		s.graph.Portals[w.Code] = policy.Portal{
-			Code: w.Code, Type: w.Type, Location: w.Location,
-			Posture: w.Posture, PulseSeconds: w.PulseSeconds,
-			AutoPosture: w.AutoPosture, AutoSchedule: w.AutoSchedule,
-		}
-		s.bindings[w.Code] = Binding{
-			Controller: w.Controller, LockRelay: w.LockRelay,
-			DpsInput: w.DpsInput, RexInput: w.RexInput,
-			HeldOpenSeconds: w.HeldOpenSeconds, ReaderAddress: w.ReaderAddress,
-			Maglock: w.IsMaglock(), DpsInvert: w.DPSInvert(), RexInvert: w.REXInvert(),
-			RexUnlock: w.RexUnlock,
-			Area:      w.Area, DisarmOnGrant: w.DisarmOnGrant,
-		}
-
-	case strings.HasPrefix(key, policykv.PrefixController):
-		var w policykv.Controller
-		if !s.unmarshal(key, value, &w) {
-			return false
-		}
-		s.controllers[w.Code] = w
-
-	case strings.HasPrefix(key, policykv.PrefixHoliday):
-		var w policykv.Holiday
-		if !s.unmarshal(key, value, &w) {
-			return false
-		}
-		s.holidayRecords[strings.TrimPrefix(key, policykv.PrefixHoliday)] = w
-		s.rebuildHolidays()
-
-	case strings.HasPrefix(key, policykv.PrefixGroup):
-		var w policykv.AccessGroup
-		if !s.unmarshal(key, value, &w) {
-			return false
-		}
-		canArm, canDisarm := policy.ArmRights(w.AreaRights)
-		s.graph.Groups[w.Code] = policy.AccessGroup{
-			Code: w.Code, Portals: toSet(w.Portals), Schedule: w.Schedule,
-			// Area/output grants are authorized centrally today (accessd's badge
-			// routes), so nothing on this box reads these yet. They are mapped anyway
-			// so the edge graph is a faithful copy of the wire: the day a keypad arms
-			// a partition at the reader, policy.DecideArea works here with no wire
-			// change and no risk of an empty set reading as "no grant".
-			Areas: toSet(w.Areas), Outputs: toSet(w.AuxOutputs),
-			CanArm: canArm, CanDisarm: canDisarm,
-		}
-
-	case strings.HasPrefix(key, policykv.PrefixRole):
-		var w policykv.Role
-		if !s.unmarshal(key, value, &w) {
-			return false
-		}
-		s.graph.Roles[w.Code] = policy.Role{Code: w.Code, Groups: w.Groups}
-
-	case strings.HasPrefix(key, policykv.PrefixUser):
-		var w policykv.User
-		if !s.unmarshal(key, value, &w) {
-			return false
-		}
-		s.graph.Users[w.ID] = policy.User{ID: w.ID, Status: w.Status, Roles: w.Roles}
-
-	case strings.HasPrefix(key, policykv.PrefixCred):
-		var w policykv.Credential
-		if !s.unmarshal(key, value, &w) {
-			return false
-		}
-		validFrom, ok1 := parseOptionalTime(w.ValidFrom)
-		validUntil, ok2 := parseOptionalTime(w.ValidUntil)
-		if !ok1 || !ok2 {
-			// The mirror always emits RFC 3339, so an unparseable bound means a
-			// corrupt value. Fail closed: drop the credential entirely (a tap then
-			// reads as deny_unknown_credential) rather than honor a half-parsed one.
-			s.log.Error("policystore: credential has unparseable validity date, dropping (fail closed)",
-				"key", key, "validFrom", w.ValidFrom, "validUntil", w.ValidUntil)
-			delete(s.graph.Creds, w.Value)
-			return false
-		}
-		s.graph.Creds[w.Value] = policy.Credential{
-			Value: w.Value, User: w.User, Status: w.Status,
-			ValidFrom: validFrom, ValidUntil: validUntil,
-		}
-
-	case strings.HasPrefix(key, policykv.PrefixAuxInput):
-		var w policykv.AuxInput
-		if !s.unmarshal(key, value, &w) {
-			return false
-		}
-		s.auxInputs[w.Code] = w
-
-	case strings.HasPrefix(key, policykv.PrefixAuxOutput):
-		var w policykv.AuxOutput
-		if !s.unmarshal(key, value, &w) {
-			return false
-		}
-		s.auxOutputs[w.Code] = w
-		s.graph.Outputs[w.Code] = policy.Output{Code: w.Code, Location: w.Location}
-
-	case strings.HasPrefix(key, policykv.PrefixArea):
-		var w policykv.Area
-		if !s.unmarshal(key, value, &w) {
-			return false
-		}
-		s.areas[w.Code] = w
-		// The graph copy carries only existence + location (the timezone an area
-		// grant's schedule evaluates in). Arm-state stays in s.areas, where the
-		// AreaManager resolves it — the pure package must not see operational state.
-		s.graph.Areas[w.Code] = policy.Area{Code: w.Code, Location: w.Location}
-
-	default:
-		s.log.Warn("policystore: unknown key prefix, ignoring", "key", key)
-		return false
+	case errors.Is(err, core.ErrUnknownKey):
+		s.log.Warn("policystore: "+err.Error(), "key", key)
+	case err != nil:
+		s.log.Error("policystore: "+err.Error(), "key", key)
 	}
-	s.m.IncKVApply("put")
-	return true
+	if applied {
+		s.m.IncKVApply("put")
+	}
+	return applied
 }
 
-// remove deletes one KV record from the matching map under the write lock.
+// remove deletes one KV record from the model under the write lock.
 func (s *PolicyStore) remove(key string) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	switch {
-	case strings.HasPrefix(key, policykv.PrefixLocation):
-		delete(s.locations, strings.TrimPrefix(key, policykv.PrefixLocation))
-		s.rebuildHolidays() // a removed location drops its calendars' holiday sets
-	case strings.HasPrefix(key, policykv.PrefixSched):
-		delete(s.graph.Schedules, strings.TrimPrefix(key, policykv.PrefixSched))
-	case strings.HasPrefix(key, policykv.PrefixPortal):
-		code := strings.TrimPrefix(key, policykv.PrefixPortal)
-		delete(s.graph.Portals, code)
-		delete(s.bindings, code)
-	case strings.HasPrefix(key, policykv.PrefixController):
-		delete(s.controllers, strings.TrimPrefix(key, policykv.PrefixController))
-	case strings.HasPrefix(key, policykv.PrefixHoliday):
-		delete(s.holidayRecords, strings.TrimPrefix(key, policykv.PrefixHoliday))
-		s.rebuildHolidays()
-	case strings.HasPrefix(key, policykv.PrefixGroup):
-		delete(s.graph.Groups, strings.TrimPrefix(key, policykv.PrefixGroup))
-	case strings.HasPrefix(key, policykv.PrefixRole):
-		delete(s.graph.Roles, strings.TrimPrefix(key, policykv.PrefixRole))
-	case strings.HasPrefix(key, policykv.PrefixUser):
-		delete(s.graph.Users, strings.TrimPrefix(key, policykv.PrefixUser))
-	case strings.HasPrefix(key, policykv.PrefixCred):
-		delete(s.graph.Creds, strings.TrimPrefix(key, policykv.PrefixCred))
-	case strings.HasPrefix(key, policykv.PrefixAuxInput):
-		delete(s.auxInputs, strings.TrimPrefix(key, policykv.PrefixAuxInput))
-	case strings.HasPrefix(key, policykv.PrefixAuxOutput):
-		code := strings.TrimPrefix(key, policykv.PrefixAuxOutput)
-		delete(s.auxOutputs, code)
-		delete(s.graph.Outputs, code)
-	case strings.HasPrefix(key, policykv.PrefixArea):
-		code := strings.TrimPrefix(key, policykv.PrefixArea)
-		delete(s.areas, code)
-		delete(s.graph.Areas, code)
-	default:
+	removed := s.model.Remove(key)
+	s.mu.Unlock()
+	if !removed {
 		s.log.Warn("policystore: unknown key prefix on delete, ignoring", "key", key)
 		return
 	}
 	s.m.IncKVApply("delete")
-}
-
-// unmarshal decodes a KV value, logging and skipping on error. Must be called
-// under the write lock. Returns false if the value was malformed.
-func (s *PolicyStore) unmarshal(key string, value []byte, dst any) bool {
-	if err := json.Unmarshal(value, dst); err != nil {
-		s.log.Error("policystore: malformed KV value, keeping previous", "key", key, "error", err)
-		return false
-	}
-	return true
-}
-
-func toSchedule(w policykv.Schedule) policy.Schedule {
-	windows := make([]policy.Window, len(w.Windows))
-	for i, win := range w.Windows {
-		windows[i] = policy.Window{Days: win.Days, Start: win.Start, End: win.End}
-	}
-	return policy.Schedule{Windows: windows, ObserveHolidays: w.ObserveHolidays}
-}
-
-// mergeHolidaySet unions src into dst (lazily allocating dst's maps), so a
-// location can observe several calendars whose dates pool into one HolidaySet.
-func mergeHolidaySet(dst *policy.HolidaySet, src policy.HolidaySet) {
-	for d := range src.Dates {
-		if dst.Dates == nil {
-			dst.Dates = make(map[string]struct{})
-		}
-		dst.Dates[d] = struct{}{}
-	}
-	for r := range src.Recurring {
-		if dst.Recurring == nil {
-			dst.Recurring = make(map[string]struct{})
-		}
-		dst.Recurring[r] = struct{}{}
-	}
-}
-
-// rebuildHolidays regenerates the per-location HolidaySets in the graph by joining
-// holiday records (grouped by their calendar) against each location's observed
-// calendars: a location's set is the union of every calendar it references. Both
-// holidays and locations are few (dozens per org), so a full rebuild on each change
-// is cheaper than incremental set surgery. It depends on BOTH s.holidayRecords and
-// s.locations, so it must run on location changes as well as holiday changes. A full
-// rebuild also makes KV key arrival order irrelevant: whether a location or its
-// holidays sync first, the final state converges. Must be called holding the write
-// lock.
-func (s *PolicyStore) rebuildHolidays() {
-	// 1. Group holidays by their calendar code.
-	byCalendar := make(map[string]policy.HolidaySet)
-	for _, h := range s.holidayRecords {
-		if h.Calendar == "" || len(h.Date) != 10 {
-			continue // dangling/malformed: fail-safe skip (a missing holiday just doesn't close)
-		}
-		set := byCalendar[h.Calendar]
-		if h.Recurring {
-			if set.Recurring == nil {
-				set.Recurring = make(map[string]struct{})
-			}
-			set.Recurring[h.Date[5:]] = struct{}{} // "YYYY-MM-DD" -> "MM-DD"
-		} else {
-			if set.Dates == nil {
-				set.Dates = make(map[string]struct{})
-			}
-			set.Dates[h.Date] = struct{}{}
-		}
-		byCalendar[h.Calendar] = set
-	}
-
-	// 2. Expand to per-location: union the calendars each location observes.
-	out := make(map[string]policy.HolidaySet)
-	for code, le := range s.locations {
-		var merged policy.HolidaySet
-		for _, cal := range le.location.HolidayCalendars {
-			mergeHolidaySet(&merged, byCalendar[cal])
-		}
-		if merged.Dates != nil || merged.Recurring != nil {
-			out[code] = merged
-		}
-	}
-	s.graph.Holidays = out
-}
-
-// parseOptionalTime parses an optional RFC 3339 timestamp. An empty string is a
-// valid "unbounded" value (zero time, ok). A non-empty value that fails to parse
-// returns ok=false so the caller can fail closed.
-func parseOptionalTime(s string) (time.Time, bool) {
-	if s == "" {
-		return time.Time{}, true
-	}
-	t, err := time.Parse(time.RFC3339, s)
-	if err != nil {
-		return time.Time{}, false
-	}
-	return t.UTC(), true
-}
-
-func toSet(codes []string) map[string]struct{} {
-	set := make(map[string]struct{}, len(codes))
-	for _, c := range codes {
-		set[c] = struct{}{}
-	}
-	return set
 }
