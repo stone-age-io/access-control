@@ -1,0 +1,7 @@
+# 16 MB flash. The fixture is embedded in the app, so the app partition is
+# large. The rest is LittleFS, holding the core's log of records.
+# Name,   Type, SubType,  Offset,   Size
+nvs,      data, nvs,      0x9000,   0x6000,
+phy_init, data, phy,      0xf000,   0x1000,
+factory,  app,  factory,  0x10000,  5M,
+store,    data, littlefs, 0x510000, 0xAF0000,
