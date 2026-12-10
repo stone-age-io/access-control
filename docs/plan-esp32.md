@@ -1,0 +1,220 @@
+# Plan: the controller on an ESP32-S3
+
+> **Status: Phase 0 (the spike) is done on a PC.** A board is on order. Nothing
+> else is started. This file is the record of *why the work is scoped this way*
+> and can be deleted once the phases land and the reference docs cover them.
+
+A work plan, not a reference. It covers running `access-controller` with full
+feature parity on a KinCony **F8** (the reference board) or **B8**: ESP32-S3,
+16 MB flash, 8 MB PSRAM, W5500 Ethernet, RS485, PCF8575 relays and inputs.
+
+The idea is one copy of the logic. The controller becomes a **pure core**,
+`(state, event) -> (state, effects)`, in Go. On Linux it runs natively, as now.
+On the ESP32 it runs as WebAssembly, compiled by TinyGo and run in WAMR, inside
+an ESP-IDF app that turns hardware and network into events and effects back into
+hardware and network. Two hand-written copies of `policy.Decide` would drift,
+and a drift in an access controller drifts toward allow. One core and a
+conformance test stop that.
+
+It is phased so each phase ships and stops. Phase 2 is the biggest and is worth
+doing for the Linux controller alone.
+
+## Contents
+
+- [Phase 0 — the spike](#phase-0--the-spike-done) (done)
+- [Decisions taken up front](#decisions-taken-up-front) — settled; don't re-litigate mid-build
+- [Decisions still open](#decisions-still-open) — each needed before the phase named
+- [Phase 1 — the board run](#phase-1--the-board-run) (when the board arrives)
+- [Phase 2 — extract the pure core](#phase-2--extract-the-pure-core) (Linux only; can start now)
+- [Phase 3 — conformance in CI](#phase-3--conformance-in-ci)
+- [Phase 4 — the board shell](#phase-4--the-board-shell)
+- [Phase 5 — security, updates, provisioning](#phase-5--security-updates-provisioning)
+- [Phase 6 — field test](#phase-6--field-test)
+- [Not building](#not-building) — the explicit no-list
+- [Sizing](#sizing)
+
+## Phase 0 — the spike (done)
+
+[`spike/wamr/`](../spike/wamr) answers whether the core runs as WASM on the
+board, and how the store fits. Its [README](../spike/wamr/README.md) has the
+steps and every number. In short, measured under wazero on a PC with memory
+capped at the board's 8 MB of PSRAM, 20,000 cardholders:
+
+| | Result |
+|---|---|
+| TinyGo builds the core | Yes: a 275 KB module, imports only five file calls, no WASI |
+| Agrees with native Go | All 11,280 checks |
+| Peak linear memory | 3 MB, and it does not grow with cardholders |
+| Sync | 15 to 21 µs per record; a resync writes nothing |
+| Decide | 35 to 55 µs (two lookups in the log) |
+| Boot | 175 ms to rebuild the index from a 2.7 MB log |
+| Power cut mid-write | The torn record is cut at boot; all checks pass |
+| Compaction | 5.5 MB log back to 2.8 MB in 0.5 s; all checks pass |
+
+Two things the spike tried and dropped, so nobody tries them again:
+
+- **Records in the module's heap.** TinyGo needs about 640 bytes per
+  cardholder live and twice that at peak, so 8 MB holds about 5,000.
+- **One LittleFS file per record.** About 410 bytes of flash per 50-byte
+  record; the 11 MB partition was full at 28,000 records.
+
+The spike's ESP-IDF app builds (3.7 MB image) but has **not run on a board**.
+
+## Decisions taken up front
+
+- **One core, in Go.** Native on Linux, TinyGo to WASM in WAMR on the ESP32.
+  No logic is written twice. The ESP-IDF code is a shell: it owns I/O and owns
+  no rules.
+- **The store is an append-only log in LittleFS, in internal flash.** Not the
+  SD card: an SD card in a panel is removable media holding every card number,
+  and SD corrupts on power loss. The module owns the log's format and its index;
+  the host provides two files and an atomic rename. Each record has a CRC; a torn
+  tail is cut at boot; compaction copies live records to a second file and
+  renames it over the log.
+- **Every record goes in the log; only credentials and users stay out of
+  memory.** The policy graph (locations, schedules, portals, groups, roles) is
+  small, is kept in memory, and is replayed from the log at boot. A tap reads one
+  credential and one user from the log.
+- **A stated capacity.** The index is fixed at boot: 65,536 keys, which is
+  32,768 cardholders with one credential each, in 1 MB. A sync past that fails
+  with a clear error, not an out-of-memory crash at a random time.
+- **The log is the offline cache.** It follows the rules of
+  [Offline cache](controller.md#33-offline-cache): too old means refused, and
+  the box falls back to the [bindings snapshot](controller.md#34-bindings-snapshot)
+  behaviour (maglocks locked, every tap denied).
+- **A trap is fail secure.** If the module traps (out of memory, a bug), the
+  shell denies taps, keeps locks at their idle level, and restarts the module.
+- **The F8 is the reference board.** Removable 16 A relays and a 12/24 V supply.
+
+## Decisions still open
+
+| Decision | Needed before | Options |
+|---|---|---|
+| **The clock at boot with no network.** The cache age limit and every schedule need wall time. The ESP32 loses the time when it loses power. Check whether the F8 or B8 has a battery-backed RTC. | Phase 4 | An RTC on the board, or an add-on; or a rule: boot offline with no time means maglocks locked, every tap denied, until SNTP answers. |
+| **Timezones.** The module has no tz database, so everything is UTC now. | Phase 4 | Embed `time/tzdata` (about 450 KB), or have accessd put a POSIX TZ string in each `location.*` record. |
+| **OSDP on the board.** On Linux it is Go (`internal/drivers/osdp`). | Phase 4 | The protocol state machine in the core and only the UART in the shell; or libosdp (C) in the shell. |
+| **What parity includes.** Some Linux features have no direct board version. | Phase 4 | The status page, Prometheus metrics, service discovery and the health endpoint: keep, shrink, or drop each. |
+| **How `core.wasm` is updated.** | Phase 5 | Inside the firmware image; or as its own file, updated without new firmware. |
+| **Where the firmware lives.** | Phase 4 | In this repo (for example `firmware/esp32/`), so core and shell version together; or its own repo. |
+
+## Phase 1 — the board run
+
+When the board arrives, flash the spike as it is (steps in its README) and
+fill its **Board results** table. It answers what the PC cannot:
+
+- time per put, per decide (average and worst), per `fsync`, per compaction, on
+  real flash, with WAMR's interpreter;
+- boot time: rebuilding the index from a full log;
+- that linear memory lands in PSRAM, and the internal RAM left over;
+- **power pulls:** cut the power mid-sync and mid-compaction, many times, and
+  check that every boot comes back with every check passing.
+
+If decide is too slow, try WAMR's AOT compiler (`wamrc`) before changing
+anything else. The shell, the store and the core stay as they are.
+
+## Phase 2 — extract the pure core
+
+This is the real first step to parity, and it changes no behaviour. Today
+`internal/controller` mixes the rules with the I/O: `Runtime` (1,044 lines)
+holds the driver interfaces, a mutex, `time.Now()`, a ticker and `AfterFunc`
+timers, and `PolicyStore.apply` is tied to the KV watcher.
+
+Move the rules into a pure package (working name `internal/core`):
+
+- **Events in:** a KV put or delete, a tap, a door or aux input change, a
+  command, fire, a timer that fired. Each event carries the time.
+- **Effects out:** pulse or hold a lock relay, drive an aux output, arm or
+  disarm a portal's reader and inputs, publish an event, write a status key,
+  set or cancel a timer ("wake me at T").
+- **What moves:** KV apply (from `PolicyStore.apply`), effective posture, the
+  tap loop's decisions, the door state machine (forced, held, `no_entry`,
+  intrusion), commands and their gates, the three reconcilers' desired sets, the
+  area roll-up, and the hold-eval tick.
+- **What stays in the Linux shell:** NATS, the drivers, real timers, the
+  status writer's retries, the offline cache file, metrics, the status page.
+- **Credentials and users through a getter.** The core reads them through a
+  `Get(key)`, as the spike does, so Linux can keep a map and the board its log.
+
+Done when: the core package imports no driver, NATS, `sync` or wall-clock
+code; the existing controller tests pass (moved where they test rules); and the
+Linux controller behaves exactly as before. It ships as an ordinary release.
+
+## Phase 3 — conformance in CI
+
+Make the spike's fixture and wazero runner a CI job over the real core: build
+it with TinyGo, run the fixture, and fail if the WASM build and native Go give a
+different reason for any tap. Extend the fixture to door, command and timer
+events as Phase 2 makes them events.
+
+TinyGo 0.41.1 supports Go up to 1.26 and `go.mod` says 1.27, so the job builds
+from a temporary copy with a 1.26 `go.mod`, as the spike's `build-tinygo.ps1`
+does. Drop that step once TinyGo supports 1.27.
+
+## Phase 4 — the board shell
+
+The ESP-IDF app around the core. Each piece turns hardware or network into
+events, or effects into hardware or network:
+
+- **NATS** over the W5500, with [nats-esp32](https://github.com/stone-age-io/nats-esp32):
+  the KV watch (puts and delete markers into the core), commands, events out,
+  heartbeat, the status shadow, health requests.
+- **Relays and inputs** on the PCF8575, with the same fail-safe rules as
+  [hardware.md](hardware.md#fail-safe-behaviour).
+- **Readers:** OSDP on RS485 (per the open decision).
+- **The store:** the spike's log, plus the cache freshness stamp and age limit,
+  and compaction when idle.
+- **Timers:** the core asks for a wake-up time; the shell sets one.
+- **A trap:** deny, idle the locks, restart the module, log it.
+- **A model profile** for the F8 (and B8) in [hardware.md](hardware.md).
+
+Gaps the spike left, to close here: deleting graph records (portals, groups,
+and so on), and checking that `ACC_POLICY` keeps delete markers long enough for
+a box that was offline to see them on reconnect, which the Linux controller
+relies on too.
+
+Done when: every row of [What works with NATS down](controller.md#36-what-works-with-nats-down)
+behaves as on Linux, except what the parity decision leaves out.
+
+## Phase 5 — security, updates, provisioning
+
+Decide these before the first board is installed: changing the partition table
+later needs a USB reflash on site.
+
+- **Partitions:** two app slots for over-the-air updates, NVS, and the store.
+- **Flash encryption and secure boot.** The store holds every credential value
+  (on Linux the cache file is `0600`). NATS credentials and OSDP keys go in
+  encrypted NVS.
+- **Updates:** firmware over the air; `core.wasm` per the open decision.
+- **Credentials:** the platform keeps the NATS creds file current
+  ([Credentials from the platform](configuration.md#21-credentials-from-the-platform)),
+  so the board needs the same first-start flow.
+
+## Phase 6 — field test
+
+A soak on a real door: days of taps, NATS outages, reboots, and power pulls,
+with the event stream checked against what happened at the door.
+
+## Not building
+
+- **An SD card store.** Removable, unencrypted by default, and fragile on power
+  loss. It may come back later as an offline event log, which the Linux
+  controller does not have.
+- **A cache of recently used cards in RAM.** A lookup is a few flash reads. A
+  second copy is one more thing that can say a revoked card is active. Only if
+  Phase 1 shows a need.
+- **A second `Decide` in C.** That is the drift this plan exists to prevent.
+- **Records in the module's heap, or one file per record.** Measured and
+  dropped in Phase 0.
+
+## Sizing
+
+| Phase | Size | Depends on |
+|---|---|---|
+| 1 | A day, once the board is here | the board |
+| 2 | The largest: most of `internal/controller` moves, with its tests | nothing |
+| 3 | Small | Phase 2 |
+| 4 | Large: the shell, plus the open decisions | Phases 1 and 2 |
+| 5 | Medium, mostly configuration and provisioning | Phase 4 |
+| 6 | Calendar time more than work | Phase 5 |
+
+Phases 1 and 2 are independent, so Phase 2 can start before the board arrives.

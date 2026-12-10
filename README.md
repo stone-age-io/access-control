@@ -358,3 +358,6 @@ Design record (in the repo, not on the wiki):
 
 - [`docs/plan-events.md`](docs/plan-events.md): the design record for the event,
   notification, webhook and fire-input work, and why it was scoped that way.
+- [`docs/plan-esp32.md`](docs/plan-esp32.md): the work plan for running the controller
+  on an ESP32-S3 (KinCony F8 or B8) as a pure core in WebAssembly, and the spike
+  behind it.
