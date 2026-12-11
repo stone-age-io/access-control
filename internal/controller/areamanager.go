@@ -2,12 +2,11 @@ package controller
 
 import (
 	"context"
-	"slices"
 	"sync"
 	"time"
 
+	"github.com/stone-age-io/access-control/internal/core"
 	"github.com/stone-age-io/access-control/internal/logger"
-	"github.com/stone-age-io/access-control/internal/statuskv"
 )
 
 // AreaShadowWriter is the slice of StatusWriter the AreaManager needs: write or
@@ -41,7 +40,7 @@ type AreaManager struct {
 	wg     sync.WaitGroup
 
 	// Goroutine-confined to the reconcile loop; no lock needed.
-	shadowed map[string]areaShadow // what this box last wrote per area (for removal and dedup)
+	shadowed map[string]core.AreaShadow // what this box last wrote per area (for removal and dedup)
 }
 
 // NewAreaManager builds an area reconciler for the controller with the given code.
@@ -55,7 +54,7 @@ func NewAreaManager(code, location string, store *PolicyStore, sw AreaShadowWrit
 		sw:       sw,
 		log:      log.With("component", "area-manager"),
 		dirty:    make(chan struct{}, 1),
-		shadowed: make(map[string]areaShadow),
+		shadowed: make(map[string]core.AreaShadow),
 	}
 }
 
@@ -99,64 +98,31 @@ func (am *AreaManager) Stop() {
 	am.wg.Wait()
 }
 
-// areaShadow is the part of an area's arm shadow that means something. The
-// shadow's updatedAt is NOT in it: it is "when this last changed", so a reconcile
-// that finds the same state must not re-stamp it. (Stamping the tick's time made
-// every value differ, so the StatusWriter's value dedup never matched and every
-// box rewrote every area key every hold-eval tick.)
-type areaShadow struct {
-	location, arm, source string
-	peers                 []string
-}
-
-func (a areaShadow) equal(b areaShadow) bool {
-	return a.location == b.location && a.arm == b.arm && a.source == b.source &&
-		slices.Equal(a.peers, b.peers)
-}
-
 // reconcile writes the arm shadow for every area this box participates in, and
-// drops the shadow for any it no longer does. Runs only on the reconcile
-// goroutine, so shadowed needs no locking. An area whose state, provenance and
-// peers are unchanged is not rewritten, so the hold-eval tick causes no churn.
+// drops the shadow for any it no longer does (see core.Model.AreaSteps). Runs
+// only on the reconcile goroutine, so shadowed needs no locking. An area whose
+// state, provenance and peers are unchanged is not rewritten, so the hold-eval
+// tick causes no churn.
 func (am *AreaManager) reconcile() {
 	now := time.Now().UTC()
-
-	desired := make(map[string]string) // area code -> location
-	if am.code != "" {
-		for _, a := range am.store.AreasForController(am.code) {
-			loc := a.Location
-			if loc == "" {
-				loc = am.location
-			}
-			desired[a.Code] = loc
-		}
-	}
+	var drop []string
+	var steps []core.AreaStep
+	am.store.View(func(m *core.Model) { drop, steps = m.AreaSteps(am.code, am.location, am.shadowed, now) })
 
 	// Drop shadows for areas no longer participated in here (reassigned/removed).
-	for code := range am.shadowed {
-		if _, ok := desired[code]; !ok {
-			am.log.Info("area no longer has a member input here; dropping shadow", "area", code)
-			am.sw.DeleteArea(code)
-			delete(am.shadowed, code)
-		}
+	for _, code := range drop {
+		am.log.Info("area no longer has a member input here; dropping shadow", "area", code)
+		am.sw.DeleteArea(code)
+		delete(am.shadowed, code)
 	}
 
-	// Write/refresh each desired area's shadow. ResolveArmState returns the safe
-	// standing value when a schedule isn't loaded yet, and the shadow has no
-	// physical effect, so we always publish what it returns (no flap concern).
-	for code, loc := range desired {
-		am.warnLocation(code, loc)
-		armed, source, _ := am.store.ResolveArmState(code, now)
-		arm := statuskv.AreaDisarmed
-		if armed {
-			arm = statuskv.AreaArmed
-		}
-		cur := areaShadow{location: loc, arm: arm, source: source, peers: am.store.AreaControllers(code)}
-		if prev, ok := am.shadowed[code]; ok && prev.equal(cur) {
+	for _, s := range steps {
+		am.warnLocation(s.Code, s.Shadow.Location)
+		if !s.Write {
 			continue
 		}
-		am.sw.SetArea(code, loc, arm, source, cur.peers, now)
-		am.shadowed[code] = cur
+		am.sw.SetArea(s.Code, s.Shadow.Location, s.Shadow.Arm, s.Shadow.Source, s.Shadow.Peers, now)
+		am.shadowed[s.Code] = s.Shadow
 	}
 }
 

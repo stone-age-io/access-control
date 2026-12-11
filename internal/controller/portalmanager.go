@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 
+	"github.com/stone-age-io/access-control/internal/core"
 	"github.com/stone-age-io/access-control/internal/drivers"
 	"github.com/stone-age-io/access-control/internal/logger"
 	"github.com/stone-age-io/access-control/internal/policy"
@@ -62,35 +63,7 @@ type PortalManager struct {
 	wg     sync.WaitGroup
 
 	// Goroutine-confined to the reconcile loop; no lock needed.
-	armed map[string]armedPortal // code -> what it was armed with
-}
-
-// armedPortal records the binding a portal is currently armed with, so the
-// reconciler can re-arm when the parts it depends on change. typ drives the tap
-// subject; addr is the OSDP reader address (>= 0 = OSDP, -1 = NATS-only), so a
-// change here means an operator toggled the portal's OSDP reader on/off or
-// re-addressed it and the reader must be re-bound. hw captures the physical I/O
-// wiring (indices + logical sense): a change there means the lines must be
-// re-requested with new polarity, so it re-arms too.
-type armedPortal struct {
-	typ  string
-	addr int
-	hw   hwSig
-}
-
-// hwSig is the part of a portal's binding that determines how its physical lines
-// are requested. Any change re-arms the hardware. Comparable so the reconciler
-// can detect a change with ==.
-type hwSig struct {
-	lockRelay, dpsInput, rexInput int
-	maglock, dpsInvert, rexInvert bool
-}
-
-func hwSigFor(b Binding) hwSig {
-	return hwSig{
-		lockRelay: b.LockRelay, dpsInput: b.DpsInput, rexInput: b.RexInput,
-		maglock: b.Maglock, dpsInvert: b.DpsInvert, rexInvert: b.RexInvert,
-	}
+	armed map[string]core.ArmedPortal // code -> what it was armed with
 }
 
 func portalIO(b Binding) drivers.PortalIO {
@@ -114,7 +87,7 @@ func NewPortalManager(code, location string, store *PolicyStore, armer portalArm
 		hw:       hw,
 		log:      log.With("component", "portal-manager"),
 		dirty:    make(chan struct{}, 1),
-		armed:    make(map[string]armedPortal),
+		armed:    make(map[string]core.ArmedPortal),
 	}
 }
 
@@ -158,68 +131,55 @@ func (pm *PortalManager) Stop() {
 }
 
 // reconcile arms/disarms portals to match the set bound to this controller in
-// policy. Runs only on the reconcile goroutine, so armed needs no locking.
+// policy (see core.Model.PortalSteps). Runs only on the reconcile goroutine, so
+// armed needs no locking. The steps are worked out under the store's read lock
+// and taken after it is released: arming calls into the runtime, which takes
+// the store's lock itself.
 func (pm *PortalManager) reconcile() {
-	// Desired set: portals assigned to this controller that have resolved a type.
-	// With no controller code configured, drive nothing — never match the
-	// unassigned portals (whose controller is also "").
-	desired := make(map[string]policy.Portal)
-	if pm.code != "" {
-		for _, ap := range pm.store.PortalsForController(pm.code) {
-			if ap.Type == "" {
-				continue // not yet resolvable; arm once it gains a type
-			}
-			desired[ap.Code] = ap
-		}
-	}
+	var disarm []string
+	var steps []core.PortalStep
+	pm.store.View(func(m *core.Model) { disarm, steps = m.PortalSteps(pm.code, pm.armed) })
 
 	// Disarm anything armed that is no longer assigned here (reassigned/removed).
-	// Deleting from pm.armed mid-range is safe; disarm does the delete.
-	for code := range pm.armed {
-		if _, ok := desired[code]; !ok {
-			pm.log.Info("portal no longer assigned to this controller; disarming", "portal", code)
-			pm.disarm(code)
-		}
+	for _, code := range disarm {
+		pm.log.Info("portal no longer assigned to this controller; disarming", "portal", code)
+		pm.disarm(code)
 	}
 
-	// Arm new portals; re-arm any whose type or reader address changed.
-	for code, ap := range desired {
-		cur, isArmed := pm.armed[code]
-		b, _ := pm.store.Binding(code)
-
+	// Arm new portals; re-arm any whose type, reader address or wiring changed.
+	for _, s := range steps {
+		ap, b := s.Portal, s.Binding
 		if ap.Location != "" && ap.Location != pm.location {
 			// Commands and the fire signal are subscribed on the controller's home
 			// location; a portal placed elsewhere won't receive them. Surface it.
 			pm.log.Warn("portal location differs from controller location",
-				"portal", code, "portalLocation", ap.Location, "controllerLocation", pm.location)
+				"portal", ap.Code, "portalLocation", ap.Location, "controllerLocation", pm.location)
 		}
-
-		switch {
-		case !isArmed:
-			pm.arm(ap)
-		case cur.typ != ap.Type:
-			pm.log.Info("portal type changed; re-arming", "portal", code, "from", cur.typ, "to", ap.Type)
-			pm.disarm(code)
-			pm.arm(ap)
-		case cur.addr != b.ReaderAddress:
+		if !s.Arm {
+			continue
+		}
+		cur := pm.armed[ap.Code]
+		switch s.Rearm {
+		case core.RearmType:
+			pm.log.Info("portal type changed; re-arming", "portal", ap.Code, "from", cur.Type, "to", ap.Type)
+		case core.RearmReader:
 			// OSDP reader toggled on/off (or re-addressed) for this portal.
-			pm.log.Info("portal reader address changed; re-arming", "portal", code, "from", cur.addr, "to", b.ReaderAddress)
-			pm.disarm(code)
-			pm.arm(ap)
-		case cur.hw != hwSigFor(b):
+			pm.log.Info("portal reader address changed; re-arming", "portal", ap.Code, "from", cur.Addr, "to", b.ReaderAddress)
+		case core.RearmHardware:
 			// Lock relay / DPS / REX index or its logical sense (maglock, contact
 			// inversion) changed — the lines must be re-requested with new polarity.
-			pm.log.Info("portal hardware binding changed; re-arming", "portal", code)
-			pm.disarm(code)
-			pm.arm(ap)
+			pm.log.Info("portal hardware binding changed; re-arming", "portal", ap.Code)
 		}
+		if s.Rearm != "" {
+			pm.disarm(ap.Code)
+		}
+		pm.arm(ap, b)
 	}
 }
 
-func (pm *PortalManager) arm(ap policy.Portal) {
+func (pm *PortalManager) arm(ap policy.Portal, b Binding) {
 	// Arm physical I/O first (it can fail — a GPIO line may be missing/busy). The
 	// hardware backend resolves the portal's logical relay/input indices itself.
-	b, _ := pm.store.Binding(ap.Code)
 	lock, err := pm.hw.Arm(ap.Code, portalIO(b))
 	if err != nil {
 		// Leave it unarmed and unrecorded; the next change re-attempts.
@@ -232,7 +192,7 @@ func (pm *PortalManager) arm(ap policy.Portal) {
 		return
 	}
 	pm.rt.SetLock(ap.Code, lock)
-	pm.armed[ap.Code] = armedPortal{typ: ap.Type, addr: b.ReaderAddress, hw: hwSigFor(b)}
+	pm.armed[ap.Code] = core.ArmedFor(ap, b)
 	// Set the strike's standing hold to match effective posture right away, so a
 	// scheduled-/standing-unlocked portal opens on arm without waiting for the
 	// next hold-eval tick.

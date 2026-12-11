@@ -18,13 +18,15 @@ const (
 
 // Portals is the runtime state of the portals this box drives: each one's
 // posture override (set by a command, never written back to policy) and its
-// door. Like Model, it is not safe for concurrent use; the caller guards it.
+// door, and the status last published for it. Like Model, it is not safe for
+// concurrent use; the caller guards it.
 //
 // Methods that need policy take the Model. They decide; the caller does the
 // I/O the decision asks for (pulse a lock, emit an event, run a timer).
 type Portals struct {
-	overrides map[string]string // portal -> runtime posture override
-	doors     map[string]*Door  // portal -> door-state machine, created on first use
+	overrides map[string]string       // portal -> runtime posture override
+	doors     map[string]*Door        // portal -> door-state machine, created on first use
+	published map[string]PortalStatus // portal -> status last published (change detection)
 }
 
 // NewPortals returns empty portal state: no overrides, every door unknown.
@@ -32,6 +34,7 @@ func NewPortals() *Portals {
 	return &Portals{
 		overrides: make(map[string]string),
 		doors:     make(map[string]*Door),
+		published: make(map[string]PortalStatus),
 	}
 }
 
@@ -54,10 +57,46 @@ func (p *Portals) Door(portal string) (Door, bool) {
 	return *d, true
 }
 
-// ForgetDoor drops a portal's door, when this box stops driving it. The
-// override stays: a portal re-armed after a binding change keeps it.
-func (p *Portals) ForgetDoor(portal string) {
+// Forget drops a portal's door and its published status, when this box stops
+// driving it. The override stays: a portal re-armed after a binding change
+// keeps it.
+func (p *Portals) Forget(portal string) {
 	delete(p.doors, portal)
+	delete(p.published, portal)
+}
+
+// Hold says how to hold a portal's strike: held open only while its effective
+// posture is unlocked. Every other posture is enforced at the next tap, so it
+// releases the hold. ok is false when the posture is indeterminate (an auto
+// schedule not loaded yet): keep the previous hold rather than flap during a
+// re-sync.
+func (p *Portals) Hold(m *Model, portal string, at time.Time) (held, ok bool) {
+	posture, _, resolved := p.Posture(m, portal, at)
+	return posture == policy.PostureUnlocked, resolved
+}
+
+// PortalStatus is what a portal's status shadow says: its door (statuskv.Door*),
+// effective posture and where that came from, and whether a held-open alarm is
+// active. The write time is not in it, so an unchanged status is not rewritten.
+type PortalStatus struct {
+	Door, Posture, Source string
+	Held                  bool
+}
+
+// Status returns the portal's status now and whether it differs from the last
+// status this returned for it (which it then records as published), so the
+// hold-eval tick never churns the status bucket. An unresolved posture reports
+// the safe standing value, a fine display value. observable says whether this
+// box can read a door contact at all (see Door.Status).
+func (p *Portals) Status(m *Model, portal string, at time.Time, observable bool) (s PortalStatus, changed bool) {
+	s.Posture, s.Source, _ = p.Posture(m, portal, at)
+	d, _ := p.Door(portal) // none yet: the zero door, unknown and not held
+	s.Door, s.Held = d.Status(observable)
+	if prev, ok := p.published[portal]; ok && prev == s {
+		return s, false
+	}
+	p.published[portal] = s
+	return s, true
 }
 
 // Override returns the portal's runtime posture override, "" for none.

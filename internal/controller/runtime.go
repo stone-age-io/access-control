@@ -38,16 +38,6 @@ var (
 	holdEvalInterval = 10 * time.Second
 )
 
-// portalShadow is the last status the runtime published for a portal. The runtime
-// only writes status when these semantic fields change, so the periodic hold-eval
-// reconcile never churns the status bucket with timestamp-only updates.
-type portalShadow struct {
-	door    string
-	posture string
-	source  string // posture provenance — so a standing→override flip at the same value still writes
-	held    bool
-}
-
 // Runtime is the edge controller's event loop. It is purely event-driven: it
 // reacts to taps, door inputs, commands, and fire signals. For each tap it
 // resolves the effective posture, decides locally, emits one tap event, and
@@ -69,11 +59,10 @@ type Runtime struct {
 	// mu guards everything below. When a step also reads policy it is taken
 	// before the store's lock (store.View), never after.
 	mu       sync.RWMutex
-	portals  *core.Portals                 // posture overrides and doors: the rules' state
+	portals  *core.Portals                 // overrides, doors, published status: the rules' state
 	aux      *core.Aux                     // aux points and fire per location: the rules' state
 	dotl     map[string]*time.Timer        // portal -> door-open-too-long timer a door asked for
 	auxLocks map[string]drivers.LockDriver // aux output code -> its relay
-	shadow   map[string]portalShadow       // portal -> last status published (change detection)
 
 	statusWriter *StatusWriter // upward live-state channel; nil = not publishing status
 
@@ -113,7 +102,6 @@ func NewRuntime(location string, store *PolicyStore, reader drivers.ReaderDriver
 		aux:       core.NewAux(),
 		dotl:      make(map[string]*time.Timer),
 		auxLocks:  make(map[string]drivers.LockDriver),
-		shadow:    make(map[string]portalShadow),
 		decisions: newRing[DecisionRecord](recentRingSize),
 		alarms:    newRing[AlarmRecord](recentRingSize),
 	}
@@ -143,8 +131,7 @@ func (r *Runtime) SetLock(portal string, lock drivers.LockDriver) {
 func (r *Runtime) DeleteLock(portal string) {
 	r.mu.Lock()
 	delete(r.locks, portal)
-	delete(r.shadow, portal)
-	r.portals.ForgetDoor(portal)
+	r.portals.Forget(portal)
 	if t := r.dotl[portal]; t != nil {
 		t.Stop()
 		delete(r.dotl, portal)
@@ -167,19 +154,19 @@ func (r *Runtime) lockFor(portal string) (drivers.LockDriver, bool) {
 }
 
 // applyHold reconciles one portal's physical strike hold to its effective
-// posture: the strike is held open only while effectively unlocked (B). Every
-// other posture (secure/free_access/lockdown/disabled) is enforced lazily at the
-// next tap, so it just releases the hold. An indeterminate posture (auto schedule
-// not loaded yet) keeps the previous hold to avoid flapping during a re-sync.
-// A no-op for portals this controller does not drive.
+// posture (see core.Portals.Hold), then publishes its status. A no-op for
+// portals this controller does not drive.
 func (r *Runtime) applyHold(portal string, at time.Time) {
 	lock, ok := r.lockFor(portal)
 	if !ok {
 		return
 	}
-	posture, _, resolved := r.effectivePosture(portal, at)
+	var held, resolved bool
+	r.mu.RLock()
+	r.store.View(func(m *core.Model) { held, resolved = r.portals.Hold(m, portal, at) })
+	r.mu.RUnlock()
 	if resolved {
-		if err := lock.SetHeld(posture == policy.PostureUnlocked); err != nil {
+		if err := lock.SetHeld(held); err != nil {
 			r.log.Error("failed to set lock hold", "portal", portal, "error", err)
 		}
 	}
@@ -188,29 +175,23 @@ func (r *Runtime) applyHold(portal string, at time.Time) {
 	r.writeStatus(portal, at)
 }
 
-// writeStatus publishes a portal's current shadow to the upward status channel,
-// but only when its door/posture/held actually change — so the periodic hold-eval
-// reconcile never churns the bucket with timestamp-only updates. A no-op without
-// a status writer (e.g. in tests).
+// writeStatus publishes a portal's status to the upward status channel, but only
+// when it changed (see core.Portals.Status). A no-op without a status writer
+// (e.g. in tests).
 func (r *Runtime) writeStatus(portal string, at time.Time) {
 	if r.statusWriter == nil {
 		return
 	}
-	posture, source, _ := r.effectivePosture(portal, at) // standing value if unresolved — a fine display value
 	location, _ := r.portalAddr(portal)
 
+	var s core.PortalStatus
+	var changed bool
 	r.mu.Lock()
-	d, _ := r.portals.Door(portal) // none yet: the zero door, unknown and not held
-	door, held := d.Status(r.input != nil)
-	cur := portalShadow{door: door, posture: posture, source: source, held: held}
-	if prev, ok := r.shadow[portal]; ok && prev == cur {
-		r.mu.Unlock()
-		return // unchanged — skip the write (no churn on the hold-eval tick)
-	}
-	r.shadow[portal] = cur
+	r.store.View(func(m *core.Model) { s, changed = r.portals.Status(m, portal, at, r.input != nil) })
 	r.mu.Unlock()
-
-	r.statusWriter.SetPortal(portal, location, door, posture, source, held, at)
+	if changed {
+		r.statusWriter.SetPortal(portal, location, s.Door, s.Posture, s.Source, s.Held, at)
+	}
 }
 
 // reconcileHolds reconciles every driven portal's strike hold to effective

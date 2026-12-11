@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 
+	"github.com/stone-age-io/access-control/internal/core"
 	"github.com/stone-age-io/access-control/internal/drivers"
 	"github.com/stone-age-io/access-control/internal/logger"
 	"github.com/stone-age-io/access-control/internal/policykv"
@@ -42,8 +43,8 @@ type AuxManager struct {
 	wg     sync.WaitGroup
 
 	// Goroutine-confined to the reconcile loop; no lock needed.
-	armedInputs  map[string]auxInSig // code -> armed input (index + contact sense)
-	armedOutputs map[string]int      // code -> armed relay index
+	armedInputs  map[string]core.ArmedInput // code -> armed input (index + contact sense)
+	armedOutputs map[string]int             // code -> armed relay index
 }
 
 // NewAuxManager builds an aux reconciler for the controller with the given code.
@@ -56,7 +57,7 @@ func NewAuxManager(code, location string, store *PolicyStore, rt *Runtime, hw Au
 		hw:           hw,
 		log:          log.With("component", "aux-manager"),
 		dirty:        make(chan struct{}, 1),
-		armedInputs:  make(map[string]auxInSig),
+		armedInputs:  make(map[string]core.ArmedInput),
 		armedOutputs: make(map[string]int),
 	}
 }
@@ -97,57 +98,48 @@ func (am *AuxManager) Stop() {
 	am.wg.Wait()
 }
 
-// reconcile arms/disarms aux points to match the set bound to this controller.
-// Runs only on the reconcile goroutine, so the armed maps need no locking.
+// reconcile arms/disarms aux points to match the set bound to this controller
+// (see core.Model.AuxSteps). Runs only on the reconcile goroutine, so the armed
+// maps need no locking. The steps are worked out under the store's read lock
+// and taken after it is released.
 func (am *AuxManager) reconcile() {
-	desiredOut := make(map[string]policykv.AuxOutput)
-	desiredIn := make(map[string]policykv.AuxInput)
-	if am.code != "" {
-		for _, ao := range am.store.AuxOutputsForController(am.code) {
-			desiredOut[ao.Code] = ao
-		}
-		for _, ai := range am.store.AuxInputsForController(am.code) {
-			desiredIn[ai.Code] = ai
-		}
-	}
+	var disarmOut, disarmIn []string
+	var outs []core.AuxOutputStep
+	var ins []core.AuxInputStep
+	am.store.View(func(m *core.Model) {
+		disarmOut, disarmIn, outs, ins = m.AuxSteps(am.code, am.armedOutputs, am.armedInputs)
+	})
 
 	// Disarm anything armed that is no longer desired.
-	for code := range am.armedOutputs {
-		if _, ok := desiredOut[code]; !ok {
-			am.log.Info("aux output no longer assigned here; disarming", "code", code)
-			am.disarmOutput(code)
-		}
+	for _, code := range disarmOut {
+		am.log.Info("aux output no longer assigned here; disarming", "code", code)
+		am.disarmOutput(code)
 	}
-	for code := range am.armedInputs {
-		if _, ok := desiredIn[code]; !ok {
-			am.log.Info("aux input no longer assigned here; disarming", "code", code)
-			am.disarmInput(code)
-		}
+	for _, code := range disarmIn {
+		am.log.Info("aux input no longer assigned here; disarming", "code", code)
+		am.disarmInput(code)
 	}
 
-	// Arm new; re-arm any whose index changed.
-	for code, ao := range desiredOut {
-		am.warnLocation(code, ao.Location)
-		cur, armed := am.armedOutputs[code]
-		switch {
-		case !armed:
-			am.armOutput(ao)
-		case cur != ao.RelayIndex:
-			am.log.Info("aux output relay changed; re-arming", "code", code, "from", cur, "to", ao.RelayIndex)
-			am.disarmOutput(code)
+	// Arm new; re-arm any whose wiring changed.
+	for _, s := range outs {
+		ao := s.Output
+		am.warnLocation(ao.Code, ao.Location)
+		if s.Rearm != "" {
+			am.log.Info("aux output relay changed; re-arming", "code", ao.Code, "from", am.armedOutputs[ao.Code], "to", ao.RelayIndex)
+			am.disarmOutput(ao.Code)
+		}
+		if s.Arm {
 			am.armOutput(ao)
 		}
 	}
-	for code, ai := range desiredIn {
-		am.warnLocation(code, ai.Location)
-		cur, armed := am.armedInputs[code]
-		sig := auxInSig{index: ai.InputIndex, invert: ai.Invert()}
-		switch {
-		case !armed:
-			am.armInput(ai)
-		case cur != sig:
-			am.log.Info("aux input wiring changed; re-arming", "code", code, "fromIndex", cur.index, "toIndex", sig.index)
-			am.disarmInput(code)
+	for _, s := range ins {
+		ai := s.Input
+		am.warnLocation(ai.Code, ai.Location)
+		if s.Rearm != "" {
+			am.log.Info("aux input wiring changed; re-arming", "code", ai.Code, "fromIndex", am.armedInputs[ai.Code].Index, "toIndex", ai.InputIndex)
+			am.disarmInput(ai.Code)
+		}
+		if s.Arm {
 			am.armInput(ai)
 		}
 	}
@@ -182,14 +174,7 @@ func (am *AuxManager) armInput(ai policykv.AuxInput) {
 		return
 	}
 	am.rt.ArmAuxInput(ai.Code, ai.Location)
-	am.armedInputs[ai.Code] = auxInSig{index: ai.InputIndex, invert: ai.Invert()}
-}
-
-// auxInSig is the part of an aux input's binding that determines how its line is
-// requested (index + contact sense); a change re-arms it. Comparable for ==.
-type auxInSig struct {
-	index  int
-	invert bool
+	am.armedInputs[ai.Code] = core.ArmedInput{Index: ai.InputIndex, Invert: ai.Invert()}
 }
 
 func (am *AuxManager) disarmInput(code string) {

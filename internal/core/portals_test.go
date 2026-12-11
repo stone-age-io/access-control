@@ -51,15 +51,15 @@ func TestTapOpensGrantWindowOnlyOnAllow(t *testing.T) {
 	}
 }
 
-func TestOverrideWinsAndSurvivesForgetDoor(t *testing.T) {
+func TestOverrideWinsAndSurvivesForget(t *testing.T) {
 	m, p := site(t, false), NewPortals()
 	p.SetOverride("front", policy.PostureLockdown)
 	if d := p.Tap(m, "front", "c1", t0); d.Allow || d.Reason != policy.ReasonDenyLockdown {
 		t.Errorf("tap under a lockdown override: %+v, want deny_lockdown", d)
 	}
-	p.ForgetDoor("front")
+	p.Forget("front")
 	if got := p.Override("front"); got != policy.PostureLockdown {
-		t.Errorf("override after ForgetDoor = %q, want it kept", got)
+		t.Errorf("override after Forget = %q, want it kept", got)
 	}
 	p.ClearOverride("front")
 	if posture, _, _ := p.Posture(m, "front", t0); posture != policy.PostureSecure {

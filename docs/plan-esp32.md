@@ -1,10 +1,10 @@
 # Plan: the controller on an ESP32-S3
 
 > **Status: Phase 0 (the spike) is done on a PC.** A board is on order. Phase 2
-> is under way: four of its six slices (policy, doors, taps and commands, aux
-> and fire) are in `internal/core`. This file is the record of *why the work is scoped this
-> way* and can be deleted once the phases land and the reference docs cover
-> them.
+> is under way: five of its six slices (policy, doors, taps and commands, aux
+> and fire, the reconcilers) are in `internal/core`. This file is the record of
+> *why the work is scoped this way* and can be deleted once the phases land and
+> the reference docs cover them.
 
 A work plan, not a reference. It covers running `access-controller` with full
 feature parity on a KinCony **F8** (the reference board) or **B8**: ESP32-S3,
@@ -163,9 +163,14 @@ green:
    an area); `Aux.OutputCommand` turns `on`/`off`/`pulse` into a relay step;
    `Aux.Suppressed` is the fire gate for every alarm. `Model.ForcedIntrusion`
    rolls a forced door up to its armed area. The relays stay in the runtime.
-5. **The reconcilers' desired sets and the hold-eval tick.** The portal, aux
-   and area managers' desired sets (the area manager's arm shadows included),
-   the status shadow, and the hold-eval tick's holds and `no_entry` sweep.
+5. **The reconcilers and the hold-eval tick (done).** `Model.PortalSteps`,
+   `AuxSteps` and `AreaSteps` compare policy with what a manager says is armed
+   (`ArmedPortal`, `ArmedInput`, `AreaShadow`) and return what to disarm, arm,
+   re-arm (and why) or write. A manager records a step as armed only once its
+   I/O succeeded, so a failed arm is retried next time. `Portals.Hold` is the
+   strike hold, `Portals.Status` the deduplicated status shadow. The tick
+   itself stays a loop over the driven portals in the runtime: a hold, a
+   status write and a `no_entry` check each.
 6. **Credentials and users through `Get(key)`**, so the board can read them
    from its log.
 

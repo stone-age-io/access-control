@@ -295,7 +295,7 @@ func writeSnapshot(path string, snap cacheSnapshot) error {
 // portal resolves to posture "", which denies every tap and commanded grant and
 // holds no strike. No held-open threshold, REX unlock, or area: no DOTL alarm, no
 // REX pulse, no intrusion roll-up. Everything the portal manager compares before
-// re-arming (type, reader address, hwSig) is kept, so the live record that
+// re-arming (core.ArmedPortal: type, reader address, wiring) is kept, so the live record that
 // replaces this one at sync does not re-arm the portal.
 type portalBinding struct {
 	Code          string `json:"code"`
