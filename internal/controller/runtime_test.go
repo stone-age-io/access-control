@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stone-age-io/access-control/internal/drivers"
 	"github.com/stone-age-io/access-control/internal/logger"
@@ -269,11 +270,10 @@ func TestGrantRefusedUnderOverride(t *testing.T) {
 			}
 			// A refused grant must not open the authorized-open window, or a door
 			// pushed open moments later would read as authorized rather than forced.
-			rt.mu.RLock()
-			m := rt.monitors[lobby]
-			rt.mu.RUnlock()
-			if m != nil && (m.grantPending || !m.grantUntil.IsZero()) {
-				t.Errorf("%s/source=%q: refused grant opened a grant window: %+v", tc.posture, src.sent, m)
+			rt.handleDPS(lobby, false, time.Now().UTC())
+			if got := countAlarm(emit, AlarmForced); got != 1 {
+				t.Errorf("%s/source=%q: door opened after a refused grant: forced alarms = %d, want 1",
+					tc.posture, src.sent, got)
 			}
 		}
 	}

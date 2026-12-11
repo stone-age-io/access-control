@@ -1,8 +1,8 @@
 # Plan: the controller on an ESP32-S3
 
 > **Status: Phase 0 (the spike) is done on a PC.** A board is on order. Phase 2
-> is under way: the first slice (KV apply and the policy queries) is in
-> `internal/core`. This file is the record of *why the work is scoped this way*
+> is under way: two slices (KV apply and the policy queries, then the door
+> state machine) are in `internal/core`. This file is the record of *why the work is scoped this way*
 > and can be deleted once the phases land and the reference docs cover them.
 
 A work plan, not a reference. It covers running `access-controller` with full
@@ -143,8 +143,12 @@ green:
    maps and answers `Decide`, `ResolvePosture`, `ResolveArmState`, `Binding`
    and the rest. `PolicyStore` keeps the lock, the watcher, the cache, metrics,
    and logs what `Model.Apply` reports. It builds with TinyGo (239 KB).
-2. **The door state machine.** DPS, REX, grants, DOTL and `no_entry` as events
-   in, alarms and timers out. This is where the timer effect gets its shape.
+2. **The door state machine (done).** `core.Door` takes `Grant`, `REX`, `DPS`,
+   `HeldTimer` and `NoEntry`, each with the time, and returns a `DoorResult`:
+   an alarm to emit, and "stop the held-open timer" or "start it for D". The
+   caller runs the one timer per door, so the board can run it on its own
+   clock. Alarm suppression, intrusion and the status shadow stay in the
+   runtime until slices 4 and 5.
 3. **Taps and commands.** The tap loop's decision and its effects, and the
    command gates (refused while loading, posture override, aux outputs).
 4. **Aux inputs, fire and the area roll-up.**

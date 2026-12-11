@@ -4,7 +4,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/stone-age-io/access-control/internal/statuskv"
+	"github.com/stone-age-io/access-control/internal/core"
 )
 
 // recentRingSize is how many recent decisions and alarms the runtime retains for
@@ -74,12 +74,8 @@ type RuntimeSnapshot struct {
 func (r *Runtime) Snapshot(at time.Time) RuntimeSnapshot {
 	// raw is the per-portal state copied under the lock; posture is resolved after.
 	type raw struct {
-		override   string
-		open       bool
-		dpsSeen    bool
-		held       bool
-		grantUntil time.Time
-		rexUntil   time.Time
+		override string
+		door     core.Door // a copy: Door is a plain value
 	}
 
 	r.mu.RLock()
@@ -87,11 +83,7 @@ func (r *Runtime) Snapshot(at time.Time) RuntimeSnapshot {
 	for code := range r.locks {
 		rw := raw{override: r.overrides[code]}
 		if m := r.monitors[code]; m != nil {
-			rw.open = m.open
-			rw.dpsSeen = m.dpsSeen
-			rw.held = m.held
-			rw.grantUntil = m.grantUntil
-			rw.rexUntil = m.rexUntil
+			rw.door = m.door
 		}
 		portals[code] = rw
 	}
@@ -113,21 +105,14 @@ func (r *Runtime) Snapshot(at time.Time) RuntimeSnapshot {
 	live := make(map[string]PortalLive, len(portals))
 	for code, rw := range portals {
 		posture, source, _ := r.store.ResolvePosture(code, rw.override, at)
-		door := statuskv.DoorUnknown
-		if hasInput && rw.dpsSeen {
-			if rw.open {
-				door = statuskv.DoorOpen
-			} else {
-				door = statuskv.DoorClosed
-			}
-		}
+		door, held := rw.door.Status(hasInput)
 		live[code] = PortalLive{
 			Posture:  posture,
 			Source:   source,
 			Door:     door,
-			Held:     rw.held,
+			Held:     held,
 			Override: rw.override,
-			AuthOpen: at.Before(rw.grantUntil) || at.Before(rw.rexUntil),
+			AuthOpen: rw.door.Authorized(at),
 		}
 	}
 

@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stone-age-io/access-control/internal/core"
 	"github.com/stone-age-io/access-control/internal/drivers"
 	"github.com/stone-age-io/access-control/internal/logger"
 	"github.com/stone-age-io/access-control/internal/subjects"
@@ -150,13 +151,13 @@ func TestNoEntryAfterUnusedGrant(t *testing.T) {
 		t.Errorf("no_entry alarms inside the grace window = %d, want 0", got)
 	}
 
-	rt.reconcileHolds(at.Add(accessGrace + time.Second))
+	rt.reconcileHolds(at.Add(core.AccessGrace + time.Second))
 	if got := countAlarm(emit, AlarmNoEntry); got != 1 {
 		t.Errorf("no_entry alarms = %d, want 1 (alarms=%v)", got, alarmTypes(emit))
 	}
 
 	// One alarm per grant, not one per tick.
-	rt.reconcileHolds(at.Add(accessGrace + time.Minute))
+	rt.reconcileHolds(at.Add(core.AccessGrace + time.Minute))
 	if got := countAlarm(emit, AlarmNoEntry); got != 1 {
 		t.Errorf("no_entry alarms after further ticks = %d, want 1", got)
 	}
@@ -169,7 +170,7 @@ func TestNoEntrySilentWhenDoorOpens(t *testing.T) {
 	rt.handleTap(drivers.Tap{Portal: lobby, Credential: "CARD-001", At: at})
 	rt.handleDPS(lobby, false, at.Add(time.Second)) // authorized open
 
-	rt.reconcileHolds(at.Add(accessGrace + time.Second))
+	rt.reconcileHolds(at.Add(core.AccessGrace + time.Second))
 
 	if got := countAlarm(emit, AlarmNoEntry); got != 0 {
 		t.Errorf("no_entry alarms = %d, want 0 (the grant was used)", got)
@@ -182,7 +183,7 @@ func TestNoEntrySilentAfterDeny(t *testing.T) {
 	at := ny(t, 2026, 1, 5, 9, 0)
 	rt.handleTap(drivers.Tap{Portal: lobby, Credential: "NOPE-999", At: at})
 
-	rt.reconcileHolds(at.Add(accessGrace + time.Second))
+	rt.reconcileHolds(at.Add(core.AccessGrace + time.Second))
 
 	if got := countAlarm(emit, AlarmNoEntry); got != 0 {
 		t.Errorf("no_entry alarms = %d, want 0 (the tap was denied)", got)
@@ -198,7 +199,7 @@ func TestNoEntrySilentWithoutDPS(t *testing.T) {
 	at := ny(t, 2026, 1, 5, 9, 0)
 	rt.handleTap(drivers.Tap{Portal: lobby, Credential: "CARD-001", At: at})
 
-	rt.reconcileHolds(at.Add(accessGrace + time.Second))
+	rt.reconcileHolds(at.Add(core.AccessGrace + time.Second))
 
 	if got := countAlarm(emit, AlarmNoEntry); got != 0 {
 		t.Errorf("no_entry alarms = %d, want 0 (no DPS wired)", got)
@@ -290,8 +291,8 @@ func TestNoEntrySilentWithoutADoorInputDriver(t *testing.T) {
 	}
 
 	rt.handleTap(drivers.Tap{Portal: lobby, Credential: "CARD-001", At: at})
-	rt.reconcileHolds(at.Add(accessGrace + time.Second))
-	rt.reconcileHolds(at.Add(accessGrace + time.Minute))
+	rt.reconcileHolds(at.Add(core.AccessGrace + time.Second))
+	rt.reconcileHolds(at.Add(core.AccessGrace + time.Minute))
 
 	if got := countAlarm(emit, AlarmNoEntry); got != 0 {
 		t.Errorf("no_entry alarms = %d, want 0 (no door-input driver: an open is unobservable)", got)

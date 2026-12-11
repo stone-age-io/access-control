@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/stone-age-io/access-control/internal/core"
 	"github.com/stone-age-io/access-control/internal/drivers"
 	"github.com/stone-age-io/access-control/internal/logger"
 	"github.com/stone-age-io/access-control/internal/metrics"
@@ -13,26 +14,20 @@ import (
 	"github.com/stone-age-io/access-control/internal/subjects"
 )
 
-// Alarm types carried in an alarm event's payload "type" field. Stable strings:
-// they flow verbatim into events and the UI, like decision reason codes.
+// Alarm types carried in an alarm event's payload "type" field. The rules that
+// raise them live in core; these names keep this package's callers unchanged.
 const (
-	AlarmForced    = "forced"     // door opened without a grant or REX
-	AlarmHeld      = "held"       // door held open past its DOTL threshold
-	AlarmHeldClear = "held_clear" // a held-open door closed
-	AlarmIntrusion = "intrusion"  // an armed area's intrusion point (or a tamper_24h point) tripped
-	// AlarmNoEntry is a grant nobody walked through: the strike pulsed, the grace
-	// window expired, and the door never opened. Diagnostic rather than urgent — it
-	// separates a real entry from a badge test, a stuck strike, and someone who
-	// badged then changed their mind — so notification treats it as opt-in.
-	AlarmNoEntry = "no_entry"
+	AlarmForced    = core.AlarmForced
+	AlarmHeld      = core.AlarmHeld
+	AlarmHeldClear = core.AlarmHeldClear
+	AlarmIntrusion = core.AlarmIntrusion
+	AlarmNoEntry   = core.AlarmNoEntry
 )
 
 // Door-monitoring timing. Vars (not consts) so tests can shorten them — same
-// pattern as the KV watch backoff in policystore.go.
+// pattern as the KV watch backoff in policystore.go. The authorized-open grace
+// after a grant or REX is core.AccessGrace.
 var (
-	// accessGrace is how long after a grant or REX an open counts as authorized
-	// rather than forced (time to actually push the door after the strike fires).
-	accessGrace = 10 * time.Second
 	// heldOpenUnit multiplies a portal's held_open_seconds into a duration.
 	heldOpenUnit = time.Second
 	// holdEvalInterval is how often the runtime re-reconciles each portal's strike
@@ -44,21 +39,12 @@ var (
 	holdEvalInterval = 10 * time.Second
 )
 
-// doorMonitor is the per-portal door-state machine: current contact state, the
-// windows during which an open is authorized, and the live door-open-too-long
-// (DOTL) timer. Guarded by Runtime.mu — the tap/input loop and the DOTL timer
-// goroutine both touch it.
+// doorMonitor is a portal's door-state machine (core.Door, which holds the
+// rules) and the door-open-too-long (DOTL) timer it asks for. Guarded by
+// Runtime.mu — the tap/input loop and the DOTL timer goroutine both touch it.
 type doorMonitor struct {
-	open       bool
-	dpsSeen    bool // a DPS edge has been observed (else door state is unknown)
-	grantUntil time.Time
-	rexUntil   time.Time
-	timer      *time.Timer
-	held       bool // a held-open alarm is currently active (for the clear)
-	// grantPending marks a grant whose door-open has not been seen yet. Cleared by
-	// an authorized open; swept to a no_entry alarm once grantUntil passes. It is a
-	// flag rather than a timer on purpose — see sweepNoEntry.
-	grantPending bool
+	door  core.Door
+	timer *time.Timer
 }
 
 // portalShadow is the last status the runtime published for a portal. The runtime
@@ -239,17 +225,9 @@ func (r *Runtime) writeStatus(portal string, at time.Time) {
 	location, _ := r.portalAddr(portal)
 
 	r.mu.Lock()
-	door := statuskv.DoorUnknown
-	held := false
+	door, held := statuskv.DoorUnknown, false
 	if m := r.monitors[portal]; m != nil {
-		held = m.held
-		if r.input != nil && m.dpsSeen {
-			if m.open {
-				door = statuskv.DoorOpen
-			} else {
-				door = statuskv.DoorClosed
-			}
-		}
+		door, held = m.door.Status(r.input != nil)
 	}
 	cur := portalShadow{door: door, posture: posture, source: source, held: held}
 	if prev, ok := r.shadow[portal]; ok && prev == cur {
@@ -305,28 +283,19 @@ func (r *Runtime) reconcileHolds(at time.Time) {
 // Alarm Console unacknowledged, so a busy demo buried the forced/held/intrusion
 // alarms it was staged to show under a few hundred an hour of noise.
 //
-// r.input != nil is the same test statusShadow already uses to decide whether
-// door state is knowable (see the DoorUnknown branch above); this is that
-// question asked about the same fact.
+// r.input != nil is the same test writeStatus uses to decide whether door state
+// is knowable (core.Door.Status); this is that question asked about the same
+// fact.
 func (r *Runtime) sweepNoEntry(portal string, at time.Time) {
-	if r.input == nil {
-		return // no door-input driver: an open is unobservable on this box
-	}
-
 	b, ok := r.store.Binding(portal)
-	if !ok || b.DpsInput == 0 {
-		return // no door contact: an open is unobservable, so silence is correct
-	}
+	observable := r.input != nil && ok && b.DpsInput != 0
 
 	r.mu.Lock()
 	m := r.monitors[portal]
-	expired := m != nil && m.grantPending && !at.Before(m.grantUntil)
-	if expired {
-		m.grantPending = false // one alarm per grant, not one per tick
-	}
+	noEntry := m != nil && m.door.NoEntry(at, observable) // clears it: one alarm per grant
 	r.mu.Unlock()
 
-	if expired {
+	if noEntry {
 		r.EmitAlarm(portal, AlarmNoEntry, at)
 	}
 }
@@ -440,43 +409,27 @@ func (r *Runtime) handleInput(ev drivers.InputEvent) {
 	}
 }
 
-// handleDPS folds a door-position transition into the monitor. A closed→open
-// with no active grant/REX is forced; an authorized open arms the DOTL timer;
-// open→close stops it and clears any held-open alarm. The decision is taken under
-// the lock, but events are emitted after releasing it (EmitAlarm takes the read
-// lock, and RWMutex is not reentrant).
+// handleDPS folds a door-position transition into the portal's core.Door (see
+// Door.DPS for the rules) and does what it asks: emit an alarm, stop or start the
+// DOTL timer. The machine is stepped under the lock, but events are emitted after
+// releasing it (EmitAlarm takes the read lock, and RWMutex is not reentrant).
 func (r *Runtime) handleDPS(portal string, closed bool, at time.Time) {
-	newOpen := !closed
-	var emitForced, emitHeldClear bool
+	var heldOpen time.Duration // zero, for an unknown portal: no held-open watch
+	if b, ok := r.store.Binding(portal); ok {
+		heldOpen = time.Duration(b.HeldOpenSeconds) * heldOpenUnit
+	}
 
 	r.mu.Lock()
 	m := r.monitorFor(portal)
-	m.dpsSeen = true // any edge resolves the door from "unknown"
-	if newOpen != m.open {
-		m.open = newOpen
-		if newOpen {
-			if at.Before(m.grantUntil) || at.Before(m.rexUntil) {
-				m.grantPending = false    // the grant was used: somebody came through
-				r.scheduleDOTL(portal, m) // authorized: watch for held-open
-			} else {
-				emitForced = true
-			}
-		} else {
-			if m.timer != nil {
-				m.timer.Stop()
-				m.timer = nil
-			}
-			emitHeldClear = m.held
-			m.held = false
-		}
-	}
+	res := m.door.DPS(closed, at, heldOpen)
+	r.runDOTL(portal, m, res)
 	r.mu.Unlock()
 
-	if emitForced {
+	switch res.Alarm {
+	case AlarmForced:
 		r.EmitAlarm(portal, AlarmForced, at)
 		r.maybeForcedIntrusion(portal, at)
-	}
-	if emitHeldClear {
+	case AlarmHeldClear:
 		r.EmitAlarm(portal, AlarmHeldClear, at)
 	}
 	// Publish the current door state (deduped): also surfaces the first edge of a
@@ -484,36 +437,33 @@ func (r *Runtime) handleDPS(portal string, closed bool, at time.Time) {
 	r.writeStatus(portal, at)
 }
 
-// scheduleDOTL arms the door-open-too-long timer from the portal's binding. Must
-// be called holding r.mu. A non-positive held_open_seconds disables held-open
-// detection for the portal.
-func (r *Runtime) scheduleDOTL(portal string, m *doorMonitor) {
-	if m.timer != nil {
+// runDOTL stops and starts the portal's door-open-too-long timer as a door
+// result asks. Must be called holding r.mu.
+func (r *Runtime) runDOTL(portal string, m *doorMonitor, res core.DoorResult) {
+	if res.StopTimer && m.timer != nil {
 		m.timer.Stop()
 		m.timer = nil
 	}
-	b, ok := r.store.Binding(portal)
-	if !ok || b.HeldOpenSeconds <= 0 {
-		return
+	if res.Timer > 0 {
+		m.timer = time.AfterFunc(res.Timer, func() { r.onDOTL(portal) })
 	}
-	d := time.Duration(b.HeldOpenSeconds) * heldOpenUnit
-	m.timer = time.AfterFunc(d, func() { r.onDOTL(portal) })
 }
 
-// onDOTL fires when a door has been open past its threshold. Emits a held-open
-// alarm once per open episode, only if the door is still open. Runs on the timer
-// goroutine.
+// onDOTL fires when a door has been open past its threshold. The door raises a
+// held-open alarm once per open episode, only if it is still open. Runs on the
+// timer goroutine.
 func (r *Runtime) onDOTL(portal string) {
 	r.mu.Lock()
-	m := r.monitors[portal]
-	if m == nil || !m.open || m.held {
-		r.mu.Unlock()
+	var res core.DoorResult
+	if m := r.monitors[portal]; m != nil {
+		res = m.door.HeldTimer()
+	}
+	r.mu.Unlock()
+	if res.Alarm == "" {
 		return
 	}
-	m.held = true
-	r.mu.Unlock()
 	now := time.Now().UTC()
-	r.EmitAlarm(portal, AlarmHeld, now)
+	r.EmitAlarm(portal, res.Alarm, now)
 	r.writeStatus(portal, now)
 }
 
@@ -521,9 +471,7 @@ func (r *Runtime) onDOTL(portal string) {
 // and marks the grant as awaiting its door-open (see sweepNoEntry).
 func (r *Runtime) noteGrant(portal string, at time.Time) {
 	r.mu.Lock()
-	m := r.monitorFor(portal)
-	m.grantUntil = at.Add(accessGrace)
-	m.grantPending = true
+	r.monitorFor(portal).door.Grant(at)
 	r.mu.Unlock()
 }
 
@@ -531,7 +479,7 @@ func (r *Runtime) noteGrant(portal string, at time.Time) {
 // egress doesn't read as forced.
 func (r *Runtime) noteREX(portal string, at time.Time) {
 	r.mu.Lock()
-	r.monitorFor(portal).rexUntil = at.Add(accessGrace)
+	r.monitorFor(portal).door.REX(at)
 	r.mu.Unlock()
 }
 
