@@ -1,8 +1,8 @@
 # Plan: the controller on an ESP32-S3
 
 > **Status: Phase 0 (the spike) is done on a PC.** A board is on order. Phase 2
-> is under way: three of its six slices (policy, doors, taps and commands) are
-> in `internal/core`. This file is the record of *why the work is scoped this
+> is under way: four of its six slices (policy, doors, taps and commands, aux
+> and fire) are in `internal/core`. This file is the record of *why the work is scoped this
 > way* and can be deleted once the phases land and the reference docs cover
 > them.
 
@@ -157,8 +157,15 @@ green:
    its own lock and the store's (`PolicyStore.View`, always in that order),
    then pulses locks and emits events. Event subjects and payloads stay in the
    runtime: `internal/subjects` imports NATS.
-4. **Aux inputs and outputs, fire and the area roll-up.**
-5. **The reconcilers' desired sets and the hold-eval tick.**
+4. **Aux inputs and outputs, fire and intrusion (done).** `core.Aux` holds
+   the driven aux points and the fire state per location. `Aux.Input` says
+   what a change asks for (status, a fire announcement, an intrusion alarm on
+   an area); `Aux.OutputCommand` turns `on`/`off`/`pulse` into a relay step;
+   `Aux.Suppressed` is the fire gate for every alarm. `Model.ForcedIntrusion`
+   rolls a forced door up to its armed area. The relays stay in the runtime.
+5. **The reconcilers' desired sets and the hold-eval tick.** The portal, aux
+   and area managers' desired sets (the area manager's arm shadows included),
+   the status shadow, and the hold-eval tick's holds and `no_entry` sweep.
 6. **Credentials and users through `Get(key)`**, so the board can read them
    from its log.
 

@@ -84,17 +84,13 @@ func (r *Runtime) Snapshot(at time.Time) RuntimeSnapshot {
 		door, _ := r.portals.Door(code) // none yet: the zero door
 		portals[code] = raw{override: r.portals.Override(code), door: door}
 	}
-	fire := make(map[string]bool, len(r.fire))
-	for loc, on := range r.fire {
-		fire[loc] = on
+	fire := r.aux.Fire()
+	auxOut, auxIn := []AuxLive{}, []AuxLive{} // [] not null in the page's JSON
+	for _, p := range r.aux.Outputs() {
+		auxOut = append(auxOut, AuxLive{Code: p.Code, Location: p.Location, Energized: p.On})
 	}
-	auxOut := make([]AuxLive, 0, len(r.auxOutputs))
-	for code, st := range r.auxOutputs {
-		auxOut = append(auxOut, AuxLive{Code: code, Location: st.location, Energized: st.energized})
-	}
-	auxIn := make([]AuxLive, 0, len(r.auxInputs))
-	for code, st := range r.auxInputs {
-		auxIn = append(auxIn, AuxLive{Code: code, Location: st.location, Active: st.active})
+	for _, p := range r.aux.Inputs() {
+		auxIn = append(auxIn, AuxLive{Code: p.Code, Location: p.Location, Active: p.On})
 	}
 	hasInput := r.input != nil
 	r.mu.RUnlock()

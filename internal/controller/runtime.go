@@ -48,21 +48,6 @@ type portalShadow struct {
 	held    bool
 }
 
-// auxOutputState is the runtime's view of a driven aux output relay.
-type auxOutputState struct {
-	lock         drivers.LockDriver
-	location     string
-	pulseSeconds int
-	energized    bool // standing held state (on/off; a pulse is momentary, not tracked)
-}
-
-// auxInputState is the runtime's view of a driven aux input (location + last
-// published value for dedup).
-type auxInputState struct {
-	location string
-	active   bool
-}
-
 // Runtime is the edge controller's event loop. It is purely event-driven: it
 // reacts to taps, door inputs, commands, and fire signals. For each tap it
 // resolves the effective posture, decides locally, emits one tap event, and
@@ -83,14 +68,12 @@ type Runtime struct {
 
 	// mu guards everything below. When a step also reads policy it is taken
 	// before the store's lock (store.View), never after.
-	mu      sync.RWMutex
-	portals *core.Portals           // posture overrides and doors: the rules' state
-	dotl    map[string]*time.Timer  // portal -> door-open-too-long timer a door asked for
-	fire    map[string]bool         // location -> fire-alarm-input active (suppresses alarms)
-	shadow  map[string]portalShadow // portal -> last status published (change detection)
-
-	auxOutputs map[string]*auxOutputState // aux output code -> driven relay
-	auxInputs  map[string]*auxInputState  // aux input code -> observed line
+	mu       sync.RWMutex
+	portals  *core.Portals                 // posture overrides and doors: the rules' state
+	aux      *core.Aux                     // aux points and fire per location: the rules' state
+	dotl     map[string]*time.Timer        // portal -> door-open-too-long timer a door asked for
+	auxLocks map[string]drivers.LockDriver // aux output code -> its relay
+	shadow   map[string]portalShadow       // portal -> last status published (change detection)
 
 	statusWriter *StatusWriter // upward live-state channel; nil = not publishing status
 
@@ -117,23 +100,22 @@ func NewRuntime(location string, store *PolicyStore, reader drivers.ReaderDriver
 		owned[code] = lock
 	}
 	return &Runtime{
-		location:   location,
-		store:      store,
-		reader:     reader,
-		input:      input,
-		locks:      owned,
-		emit:       emit,
-		subs:       subs,
-		log:        log.With("component", "runtime"),
-		m:          m,
-		portals:    core.NewPortals(),
-		dotl:       make(map[string]*time.Timer),
-		fire:       make(map[string]bool),
-		shadow:     make(map[string]portalShadow),
-		auxOutputs: make(map[string]*auxOutputState),
-		auxInputs:  make(map[string]*auxInputState),
-		decisions:  newRing[DecisionRecord](recentRingSize),
-		alarms:     newRing[AlarmRecord](recentRingSize),
+		location:  location,
+		store:     store,
+		reader:    reader,
+		input:     input,
+		locks:     owned,
+		emit:      emit,
+		subs:      subs,
+		log:       log.With("component", "runtime"),
+		m:         m,
+		portals:   core.NewPortals(),
+		aux:       core.NewAux(),
+		dotl:      make(map[string]*time.Timer),
+		auxLocks:  make(map[string]drivers.LockDriver),
+		shadow:    make(map[string]portalShadow),
+		decisions: newRing[DecisionRecord](recentRingSize),
+		alarms:    newRing[AlarmRecord](recentRingSize),
 	}
 }
 
@@ -645,7 +627,8 @@ func (r *Runtime) emitGrantEvent(portal, actor, source string, d policy.Decision
 // initial (de-energized) status. Called by the AuxManager on arm.
 func (r *Runtime) SetAuxOutput(code, location string, pulseSeconds int, lock drivers.LockDriver) {
 	r.mu.Lock()
-	r.auxOutputs[code] = &auxOutputState{lock: lock, location: location, pulseSeconds: pulseSeconds}
+	r.aux.ArmOutput(code, location, pulseSeconds)
+	r.auxLocks[code] = lock
 	r.mu.Unlock()
 	if r.statusWriter != nil {
 		r.statusWriter.SetAuxOutput(code, location, false, time.Now().UTC())
@@ -655,7 +638,8 @@ func (r *Runtime) SetAuxOutput(code, location string, pulseSeconds int, lock dri
 // DeleteAuxOutput disarms a driven aux output and drops its shadow key.
 func (r *Runtime) DeleteAuxOutput(code string) {
 	r.mu.Lock()
-	delete(r.auxOutputs, code)
+	r.aux.DisarmOutput(code)
+	delete(r.auxLocks, code)
 	r.mu.Unlock()
 	if r.statusWriter != nil {
 		r.statusWriter.DeleteAuxOutput(code)
@@ -666,7 +650,7 @@ func (r *Runtime) DeleteAuxOutput(code string) {
 // status. Called by the AuxManager on arm; transitions arrive via handleInput.
 func (r *Runtime) ArmAuxInput(code, location string) {
 	r.mu.Lock()
-	r.auxInputs[code] = &auxInputState{location: location}
+	r.aux.ArmInput(code, location)
 	r.mu.Unlock()
 	if r.statusWriter != nil {
 		r.statusWriter.SetAuxInput(code, location, false, time.Now().UTC())
@@ -676,99 +660,74 @@ func (r *Runtime) ArmAuxInput(code, location string) {
 // DeleteAuxInput disarms a driven aux input and drops its shadow key.
 func (r *Runtime) DeleteAuxInput(code string) {
 	r.mu.Lock()
-	delete(r.auxInputs, code)
+	r.aux.DisarmInput(code)
 	r.mu.Unlock()
 	if r.statusWriter != nil {
 		r.statusWriter.DeleteAuxInput(code)
 	}
 }
 
-// DriveOutput drives a named aux output relay. "on"/"off" set the standing held
-// state; "pulse" energizes momentarily (seconds<=0 falls back to the configured
-// pulse). Ignored for aux outputs this controller does not drive (commands are
-// location-wildcarded, like posture/grant).
+// DriveOutput drives a named aux output relay (see core.Aux.OutputCommand for
+// the actions). Ignored for aux outputs this controller does not drive (commands
+// are location-wildcarded, like posture/grant).
 func (r *Runtime) DriveOutput(code, action string, seconds int, actor, reason string) {
 	r.mu.RLock()
-	st, ok := r.auxOutputs[code]
+	op, driven, known := r.aux.OutputCommand(code, action, seconds)
+	lock := r.auxLocks[code]
 	r.mu.RUnlock()
-	if !ok {
+	if !driven {
 		r.log.Debug("ignoring output command for aux output not driven here", "code", code)
 		return
 	}
-	now := time.Now().UTC()
-	switch action {
-	case "on":
-		if err := st.lock.SetHeld(true); err != nil {
-			r.log.Error("aux output on failed", "code", code, "error", err)
+	if !known {
+		r.log.Warn("unknown aux output action; ignoring", "code", code, "action", action)
+		return
+	}
+	switch {
+	case op.Hold:
+		if err := lock.SetHeld(op.On); err != nil {
+			r.log.Error("aux output "+action+" failed", "code", code, "error", err)
 			return
 		}
-		r.setAuxEnergized(code, st, true, now)
-	case "off":
-		if err := st.lock.SetHeld(false); err != nil {
-			r.log.Error("aux output off failed", "code", code, "error", err)
-			return
+		r.mu.Lock()
+		loc, ok := r.aux.Energized(code, op.On)
+		r.mu.Unlock()
+		if ok && r.statusWriter != nil {
+			r.statusWriter.SetAuxOutput(code, loc, op.On, time.Now().UTC())
 		}
-		r.setAuxEnergized(code, st, false, now)
-	case "pulse":
-		sec := seconds
-		if sec <= 0 {
-			sec = st.pulseSeconds
-		}
-		if err := st.lock.Pulse(sec); err != nil {
+	case op.Pulse:
+		if err := lock.Pulse(op.Seconds); err != nil {
 			r.log.Error("aux output pulse failed", "code", code, "error", err)
 			return
 		}
 		// Momentary: the standing energized state is unchanged.
-	default:
-		r.log.Warn("unknown aux output action; ignoring", "code", code, "action", action)
-		return
 	}
 	r.log.Info("aux output driven", "code", code, "action", action, "actor", actor, "reason", reason)
 }
 
-// setAuxEnergized updates an aux output's standing state and publishes it.
-func (r *Runtime) setAuxEnergized(code string, st *auxOutputState, energized bool, at time.Time) {
-	r.mu.Lock()
-	st.energized = energized
-	loc := st.location
-	r.mu.Unlock()
-	if r.statusWriter != nil {
-		r.statusWriter.SetAuxOutput(code, loc, energized, at)
-	}
-}
-
-// setAuxInput records an aux input transition (deduped) and publishes it. On a
-// rising edge it also evaluates whether the input should raise an intrusion alarm.
+// setAuxInput folds an aux input transition into core.Aux (see Aux.Input for
+// the rules), publishes its status, and does what it asks: announce fire, or
+// raise an intrusion alarm.
 func (r *Runtime) setAuxInput(code string, active bool, at time.Time) {
+	var res core.InputResult
 	r.mu.Lock()
-	st, ok := r.auxInputs[code]
-	if !ok {
-		r.mu.Unlock()
+	r.store.View(func(m *core.Model) { res = r.aux.Input(m, code, active, at) })
+	r.mu.Unlock()
+	if !res.Driven {
 		r.log.Debug("aux input event for aux not driven here; ignoring", "code", code)
 		return
 	}
-	if st.active == active {
-		r.mu.Unlock()
-		return // no change
-	}
-	st.active = active
-	loc := st.location
-	r.mu.Unlock()
-	if r.statusWriter != nil {
-		r.statusWriter.SetAuxInput(code, loc, active, at)
-	}
-
-	// A `fire` point is handled on BOTH edges — the clear matters as much as the
-	// assert, since suppression must end when the evacuation does — so it is checked
-	// here rather than inside maybeIntrusionAlarm, which only ever sees rising edges.
-	// It is also not an intrusion point, so it returns rather than falling through.
-	if _, ptype, ok := r.store.AuxInputMeta(code); ok && ptype == "fire" {
-		r.publishFire(loc, active, at)
+	if !res.Changed {
 		return
 	}
-
-	if active {
-		r.maybeIntrusionAlarm(code, at)
+	if r.statusWriter != nil {
+		r.statusWriter.SetAuxInput(code, res.Location, active, at)
+	}
+	if res.Fire {
+		r.publishFire(res.Location, active, at)
+	}
+	if res.Area != "" {
+		r.emitIntrusionAlarm(res.Area, code, at)
 	}
 }
 
@@ -799,85 +758,36 @@ func (r *Runtime) publishFire(location string, active bool, at time.Time) {
 	r.log.Info("fire input reported", "location", location, "active", active)
 }
 
-// maybeIntrusionAlarm raises an intrusion alarm for an aux input that just went
-// active, based on its point type:
-//
-//   - monitor (or untyped): observe-only — no alarm (status already published).
-//   - intrusion: alarm only while its area is armed.
-//   - tamper_24h: alarm regardless of arm-state.
-//
-// Edge-triggered, like forced-door alarms: setAuxInput's no-change dedup means a
-// continuously-asserted point alarms once, and a flapping point alarms once per
-// active edge — exactly as a repeatedly-forced door does. There is no controller-
-// side latch and no timer (D5: zero new timer types); the alarm is "latched" only
-// in the sense that its events row stays unacknowledged until an operator acks it.
-// A typed point with no area can't be addressed (the subject needs an area token),
-// so it is skipped.
-func (r *Runtime) maybeIntrusionAlarm(code string, at time.Time) {
-	area, ptype, ok := r.store.AuxInputMeta(code)
-	if !ok {
-		return
-	}
-	switch ptype {
-	case "tamper_24h":
-		if area == "" {
-			r.log.Debug("tamper_24h input has no area; cannot address alarm", "code", code)
-			return
-		}
-		r.emitIntrusionAlarm(area, code, at)
-	case "intrusion":
-		if area == "" {
-			r.log.Debug("intrusion input has no area; cannot address alarm", "code", code)
-			return
-		}
-		if armed, _, _ := r.store.ResolveArmState(area, at); armed {
-			r.emitIntrusionAlarm(area, code, at)
-		}
-	default:
-		// monitor / untyped: observe-only.
-	}
-}
-
 // maybeForcedIntrusion escalates a just-emitted forced-door event to an area
-// intrusion alarm when the portal is a member of a currently-armed area. A portal
-// has a reader, so — unlike a bare aux_input that trips on any open while armed —
-// it trips intrusion only on an *unauthorized* open, which is exactly the forced
-// condition handleDPS already detected (an authorized grant/REX open never reaches
-// here). The door-level `forced` event is still emitted; this is the additional
-// armed-zone roll-up onto the area. Edge-triggered, no latch, like forced itself;
-// a portal with no area, or whose area is disarmed, escalates nothing.
+// intrusion alarm when the portal is a member of a currently-armed area (see
+// core.Model.ForcedIntrusion).
 func (r *Runtime) maybeForcedIntrusion(portal string, at time.Time) {
-	b, ok := r.store.Binding(portal)
-	if !ok || b.Area == "" {
-		return
-	}
-	if armed, _, _ := r.store.ResolveArmState(b.Area, at); armed {
-		r.emitIntrusionAlarm(b.Area, portal, at)
+	var area string
+	r.store.View(func(m *core.Model) { area = m.ForcedIntrusion(portal, at) })
+	if area != "" {
+		r.emitIntrusionAlarm(area, portal, at)
 	}
 }
 
-// alarmSuppressed reports whether alarm emission for a location is currently
-// gated off: its fire input is active AND the location opts into suppression
-// (locations.fai_suppress). Both halves are required — the fire signal alone used
-// to suppress unconditionally, which made the per-location flag inert.
-func (r *Runtime) alarmSuppressed(location string) bool {
+// alarmSuppressed reports whether an alarm at a location is gated off by its
+// fire input (see core.Aux.Suppressed).
+func (r *Runtime) alarmSuppressed(location, alarm string) bool {
 	r.mu.RLock()
-	fire := r.fire[location]
-	r.mu.RUnlock()
-	return fire && r.store.FAISuppress(location)
+	defer r.mu.RUnlock()
+	var suppressed bool
+	r.store.View(func(m *core.Model) { suppressed = r.aux.Suppressed(m, location, alarm) })
+	return suppressed
 }
 
 // emitIntrusionAlarm emits an area intrusion alarm on
 // {app}.{location}.area.{area}.evt.alarm, unless the area's location fire input is
 // active (the same suppression gate as door alarms — egress/evacuation owns the
-// site). point is the aux input code that tripped.
+// site). point is the aux input (or portal) code that tripped.
 func (r *Runtime) emitIntrusionAlarm(area, point string, at time.Time) {
-	location := r.location
-	if a, ok := r.store.Area(area); ok && a.Location != "" {
-		location = a.Location
-	}
+	var location string
+	r.store.View(func(m *core.Model) { location = m.AreaLocation(area, r.location) })
 
-	if r.alarmSuppressed(location) {
+	if r.alarmSuppressed(location, AlarmIntrusion) {
 		r.log.Info("intrusion alarm suppressed (fire active)", "location", location, "area", area, "point", point)
 		return
 	}
@@ -901,21 +811,14 @@ func (r *Runtime) emitIntrusionAlarm(area, point string, at time.Time) {
 // unlocks — hardware owns egress.
 func (r *Runtime) SetFire(location string, active bool, at time.Time) {
 	r.mu.Lock()
-	if active {
-		r.fire[location] = true
-	} else {
-		delete(r.fire, location)
-	}
+	r.aux.SetFire(location, active)
 	r.mu.Unlock()
 	r.log.Info("fire state changed", "location", location, "active", active, "ts", at.UTC().Format(time.RFC3339))
 }
 
 // EmitAlarm emits a portal alarm unless the location's fire input is active and
-// the location opts into suppression.
-//
-// AlarmHeldClear is exempt: a clearing event can never be a false alarm, and
-// dropping it strands an active held-open on the console with no later event to
-// resolve it (point_status recovers on the close; the events row never does).
+// the location opts into suppression (a held_clear is never suppressed; see
+// core.Aux.Suppressed).
 func (r *Runtime) EmitAlarm(portal, alarmType string, at time.Time) {
 	location, ptype := r.portalAddr(portal)
 	if ptype == "" {
@@ -923,7 +826,7 @@ func (r *Runtime) EmitAlarm(portal, alarmType string, at time.Time) {
 		return
 	}
 
-	if alarmType != AlarmHeldClear && r.alarmSuppressed(location) {
+	if r.alarmSuppressed(location, alarmType) {
 		r.log.Info("alarm suppressed (fire active)", "location", location, "portal", portal, "type", alarmType)
 		return
 	}
