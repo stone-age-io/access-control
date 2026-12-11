@@ -9,8 +9,9 @@ these questions with numbers:
 3. How long does one `Decide` take?
 4. Does a reboot, or a power cut mid-write, lose anything?
 
-It is a spike. Nothing here is wired into the controller or the release, and
-all of it is to be thrown away or rewritten once the answers are in.
+It is a spike. Nothing here is wired into the release, and all of it is to be
+thrown away or rewritten once the answers are in. The core it runs is not a
+copy: it is `internal/core`, the one the Linux controller runs.
 
 ## The idea
 
@@ -28,6 +29,7 @@ PC, and leaves the board's C as plain file calls.
 | `open()` | Read the log, cut any torn tail, build the index, replay the policy graph. Returns the key count |
 | `buf_ptr()`, `buf_size()` | Where the shared buffer is, and how big |
 | `apply(keyLen, valLen)` | Put one KV record. Returns 1 written, 2 unchanged, 3 removed, -1 refused, -2 the log write failed |
+| `remove(keyLen)` | Delete one KV record. Returns 3 removed, -1 an unknown key, -2 the log write failed |
 | `decide(credLen, portalLen, unix)` | Decide a tap. Writes the reason into the buffer, returns its length |
 | `compact(force)` | Rewrite the log without its dead records, if enough is dead. Returns 1 done, 0 not needed, -1 failed. The host calls it when idle |
 | `heap_bytes()`, `log_dead()` | For measuring |
@@ -47,31 +49,28 @@ log.
 
 | Path | What | Module |
 |---|---|---|
-| `core/` | The pure core: `Apply` and `Decide`, with tests | access-control |
+| `../../internal/core/` | The pure core: `Model.Apply`, `Remove` and `Decide`, with tests | access-control |
 | `logstore/` | The append-only log and its index, with tests | access-control |
-| `core/wasm/` | The exports and imports | access-control |
+| `wasm/` | The exports and imports; the log is the core's `Records` | access-control |
 | `fixture/` | Writes `fixture.txt`: the policy as `put` lines, then `check` lines | access-control |
 | `run/` | Runs the fixture through a `.wasm` in wazero, on a PC | its own (keeps wazero out of `go.mod`) |
 | `esp/` | Runs the fixture through `core.wasm` in WAMR, on the board | ESP-IDF 6.0 app |
 
 Every `check` line carries the reason native Go gave. So a pass means the WASM
 build and native Go agree on every tap: a small conformance test.
-`core/core_test.go` pins a few reasons by hand, so native Go is right too.
-
-`core.Apply` is a trimmed copy of `controller.PolicyStore.apply`: only the keys
-`Decide` reads. The real work moves that function into a pure package that the
-controller and the WASM build both use. A copy is fine for a spike.
+The tests of `internal/policy` and `internal/core` pin the reasons by hand, so
+native Go is right too.
 
 ### How the store works
 
-- `Apply` validates every record and says what to do with it: persist it, or
-  remove it (a credential whose dates do not parse fails closed). Every accepted
-  record goes in the log.
-- The policy graph (locations, schedules, portals, groups, roles) is small, so
-  the core also keeps it in memory. At boot, `open` replays those records from
-  the log.
-- Credentials and users grow with the site, so they are only in the log. A tap
-  reads the credential and its user, two lookups of one record each.
+- `Model.Apply` validates every record. Every record it accepts goes in the
+  log; a credential whose dates do not parse is removed from it (fail closed).
+- The policy graph (locations, schedules, portals, groups, roles and the rest)
+  is small, so the core keeps it in memory, parsed. `apply` logs those records
+  and, at boot, `open` replays them from the log, deletes included.
+- Credentials and users grow with the site, so they are only in the log: the
+  core writes them through its `Records`, which here are the log. A tap reads
+  the credential and its user, two lookups of one record each.
 - The index is a fixed table of 8-byte entries (key hash, offset), allocated
   once at boot for 65,536 keys (1 MB). A sync past that fails with "full"
   rather than running the board out of memory at some random moment.
@@ -107,6 +106,10 @@ record each, 40,010 records with the policy graph):
 | Per decide | 5–9 µs | 34 µs (two lookups in the log) |
 | Boot | a full sync from accessd | 175 ms to rebuild the index from a 2.7 MB log |
 
+- **On `internal/core` (Phase 2, slice 6):** the module is 284 KB, memory is
+  the same, and a decide takes 42–44 µs where the trimmed copy took 34. Each
+  tap now builds the two small maps `policy.Decide` reads, because the
+  controller reads a `Model` from many goroutines and must not share them.
 - **Flash:** 70 bytes per record, so the 20,000 cardholders take 2.7 MB of the
   11 MB partition. The partition holds about 150,000 records, more than the
   index allows.
@@ -187,7 +190,7 @@ Standard Go builds the same exports for WASI. Its module is 4.5 MB and asks for
 8 MB of memory before it does anything, so it is for checking on a PC only:
 
 ```powershell
-$env:GOOS="wasip1"; $env:GOARCH="wasm"; go build -buildmode=c-shared -o spike/wamr/core-go.wasm ./spike/wamr/core/wasm; Remove-Item Env:GOOS, Env:GOARCH
+$env:GOOS="wasip1"; $env:GOARCH="wasm"; go build -buildmode=c-shared -o spike/wamr/core-go.wasm ./spike/wamr/wasm; Remove-Item Env:GOOS, Env:GOARCH
 ```
 
 ```powershell
@@ -202,13 +205,11 @@ cd spike/wamr/run; go run . -wasm ../core-go.wasm -fixture ../fixture.txt; cd ..
 
 ## Left out on purpose
 
-- **Deleting graph records.** `Apply` handles puts only. Deleted credentials
-  and users are covered (a bad credential is removed), but a deleted portal or
-  group is not, live or at boot.
+- **Deletes in the run.** The `remove` export deletes a record from the core
+  and the log, and `open` replays deletes, but neither host calls `remove` yet.
 - **Records deleted while the board was offline.** A full re-sync should end by
   removing every key it did not deliver. The log can do that; the spike does
   not.
-- **Holidays.** `Apply` ignores `holiday.*` keys. They change nothing about the cost.
 - **Timezones.** The fixture's site is UTC. Neither WASM build has a tz database,
   so `time.LoadLocation` falls back to UTC, as the controller does. Whether to
   embed `time/tzdata` (about 450 KB) or have accessd mirror a POSIX TZ string

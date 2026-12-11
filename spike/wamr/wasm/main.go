@@ -1,6 +1,6 @@
 //go:build wasm || tinygo.wasm
 
-// Command wasm exports the core to a WebAssembly host: wazero on a PC, WAMR on
+// Command wasm exports internal/core to a WebAssembly host: wazero on a PC, WAMR on
 // the ESP32-S3.
 //
 // The host and the module share one fixed buffer. The host writes the input
@@ -21,11 +21,11 @@
 //
 // Build for the board with spike/wamr/build-tinygo.ps1, which runs:
 //
-//	tinygo build -o core.wasm -target=wasm-unknown -no-debug -gc=precise ./spike/wamr/core/wasm
+//	tinygo build -o core.wasm -target=wasm-unknown -no-debug -gc=precise ./spike/wamr/wasm
 //
 // Build with standard Go, to check the same source under wazero:
 //
-//	GOOS=wasip1 GOARCH=wasm go build -buildmode=c-shared -o core-go.wasm ./spike/wamr/core/wasm
+//	GOOS=wasip1 GOARCH=wasm go build -buildmode=c-shared -o core-go.wasm ./spike/wamr/wasm
 package main
 
 import (
@@ -34,7 +34,7 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/stone-age-io/access-control/spike/wamr/core"
+	"github.com/stone-age-io/access-control/internal/core"
 	"github.com/stone-age-io/access-control/spike/wamr/logstore"
 )
 
@@ -43,9 +43,10 @@ import (
 const maxKeys = 1 << 16
 
 var (
-	buf   [64 << 10]byte // shared with the host
-	store *core.Store
-	log   *logstore.Store
+	buf     [64 << 10]byte // shared with the host
+	model   *core.Model
+	records = &logRecords{}
+	log     *logstore.Store
 )
 
 func main() {}
@@ -108,11 +109,27 @@ func (f hostFile) Truncate(size int64) error {
 	return nil
 }
 
-// get reads a record for the core. A record the log cannot read is absent,
-// which denies.
-func get(key string) ([]byte, bool) {
+// logRecords is the core's Records: the credentials and users in the log. It
+// remembers what the last write did, so apply can tell the host.
+type logRecords struct {
+	wrote, deleted bool
+	err            error
+}
+
+// Get reads a record. A record the log cannot read is absent, which denies.
+func (r *logRecords) Get(key string) ([]byte, bool) {
 	v, ok, err := log.Get(key)
 	return v, ok && err == nil
+}
+
+func (r *logRecords) Put(key string, value []byte) error {
+	r.wrote, r.err = log.Put(key, value)
+	return r.err
+}
+
+func (r *logRecords) Delete(key string) error {
+	r.deleted, r.err = true, log.Delete(key)
+	return r.err
 }
 
 // open reads the log, cutting off any torn tail, builds its index, and replays
@@ -121,17 +138,20 @@ func get(key string) ([]byte, bool) {
 //
 //go:wasmexport open
 func open() int32 {
-	store = core.New(get)
+	m := core.NewModelWith(records)
 	l, _, err := logstore.Open(logFile, maxKeys, func(key string, value []byte, deleted bool) {
-		if !deleted && core.InMemory(key) {
-			store.Apply(key, value) // the graph has no deletes yet: see the README
+		switch {
+		case !core.InMemory(key): // read from the log when a tap needs it
+		case deleted:
+			m.Remove(key)
+		default:
+			m.Apply(key, value)
 		}
 	})
 	if err != nil {
-		store = nil
 		return -1
 	}
-	log = l
+	log, model = l, m
 	return int32(log.Len())
 }
 
@@ -145,56 +165,91 @@ func bufPtr() uint32 { return uint32(uintptr(unsafe.Pointer(&buf[0]))) }
 //go:wasmexport buf_size
 func bufSize() uint32 { return uint32(len(buf)) }
 
-// What apply did with a record.
+// What apply and remove did with a record.
 const (
 	applyFailed    = -2 // the log could not be written: the store is behind
-	applyRefused   = -1 // malformed: nothing changed
+	applyRefused   = -1 // malformed, or an unknown key: nothing changed
 	applyWritten   = 1  // appended to the log
 	applyUnchanged = 2  // the log already held exactly this
 	applyRemoved   = 3  // the key is deleted from the log
 )
 
 // apply takes the record whose key and value lie back to back in the buffer
-// and returns what it did with it (see the apply constants).
+// and returns what it did with it (see the apply constants). The model stores
+// credentials and users in the log itself; apply logs the graph's records, so
+// open can replay them.
 //
 //go:wasmexport apply
 func apply(keyLen, valLen uint32) int32 {
-	if store == nil || uint64(keyLen)+uint64(valLen) > uint64(len(buf)) {
+	if model == nil || uint64(keyLen)+uint64(valLen) > uint64(len(buf)) {
 		return applyRefused
 	}
 	key := string(buf[:keyLen])
 	val := buf[keyLen : keyLen+valLen]
-	switch store.Apply(key, val) {
-	case core.Persist:
-		wrote, err := log.Put(key, val)
-		switch {
-		case err != nil:
-			return applyFailed
-		case wrote:
-			return applyWritten
-		}
-		return applyUnchanged
-	case core.Remove:
-		if log.Delete(key) != nil {
-			return applyFailed
-		}
+	*records = logRecords{}
+	ok, _ := model.Apply(key, val)
+	switch {
+	case records.err != nil:
+		return applyFailed
+	case records.deleted: // a credential whose dates do not parse: dropped
 		return applyRemoved
+	case !ok:
+		return applyRefused
+	case core.InMemory(key):
+		return logPut(key, val)
+	case records.wrote:
+		return applyWritten
 	}
-	return applyRefused
+	return applyUnchanged
+}
+
+// remove deletes the record whose key is in the buffer: from the model and
+// from the log.
+//
+//go:wasmexport remove
+func remove(keyLen uint32) int32 {
+	if model == nil || uint64(keyLen) > uint64(len(buf)) {
+		return applyRefused
+	}
+	key := string(buf[:keyLen])
+	*records = logRecords{}
+	known, err := model.Remove(key)
+	switch {
+	case !known:
+		return applyRefused
+	case err != nil:
+		return applyFailed
+	case core.InMemory(key) && log.Delete(key) != nil:
+		return applyFailed
+	}
+	return applyRemoved
+}
+
+func logPut(key string, val []byte) int32 {
+	wrote, err := log.Put(key, val)
+	switch {
+	case err != nil:
+		return applyFailed
+	case wrote:
+		return applyWritten
+	}
+	return applyUnchanged
 }
 
 // decide decides the tap whose credential and portal lie back to back in the
-// buffer, at unix seconds UTC. It writes the reason to the start of the buffer
-// and returns its length. A reason starting "allow" is a grant.
+// buffer, at the portal's standing posture, at unix seconds UTC. It writes the
+// reason to the start of the buffer and returns its length. A reason starting
+// "allow" is a grant.
 //
 //go:wasmexport decide
 func decide(credLen, portalLen uint32, unix int64) uint32 {
-	if store == nil || uint64(credLen)+uint64(portalLen) > uint64(len(buf)) {
+	if model == nil || uint64(credLen)+uint64(portalLen) > uint64(len(buf)) {
 		return 0
 	}
 	cred := string(buf[:credLen])
 	portal := string(buf[credLen : credLen+portalLen])
-	d := store.Decide(cred, portal, time.Unix(unix, 0))
+	p, _ := model.Portal(portal)
+	d := model.Decide(p.Posture, cred, portal, time.Unix(unix, 0).UTC())
 	return uint32(copy(buf[:], d.Reason))
 }
 

@@ -22,8 +22,8 @@ import (
 	"os"
 	"time"
 
+	"github.com/stone-age-io/access-control/internal/core"
 	"github.com/stone-age-io/access-control/internal/policykv"
-	"github.com/stone-age-io/access-control/spike/wamr/core"
 )
 
 func main() {
@@ -36,16 +36,15 @@ func main() {
 		log.Fatal(err)
 	}
 	w := bufio.NewWriter(f)
-	records := core.MapStore{}
-	store := core.New(records.Get)
+	model := core.NewModel()
 
 	put := func(key string, v any) {
 		b, err := json.Marshal(v)
 		if err != nil {
 			log.Fatal(err)
 		}
-		if records.Apply(store, key, b) == core.Refused {
-			log.Fatalf("native core refused %s", key)
+		if ok, err := model.Apply(key, b); !ok {
+			log.Fatalf("native core refused %s: %v", key, err)
 		}
 		fmt.Fprintf(w, "put\t%s\t%s\n", key, b)
 	}
@@ -103,7 +102,8 @@ func main() {
 	for _, c := range creds {
 		for _, portal := range []string{"front", "lab", "vault", "ghost"} {
 			for _, at := range []time.Time{weekday, saturday} {
-				d := store.Decide(c, portal, at)
+				p, _ := model.Portal(portal)
+				d := model.Decide(p.Posture, c, portal, at.UTC())
 				fmt.Fprintf(w, "check\t%s\t%s\t%d\t%s\n", c, portal, at.Unix(), d.Reason)
 				checks++
 			}

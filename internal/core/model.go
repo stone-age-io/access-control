@@ -55,12 +55,16 @@ type Binding struct {
 	DisarmOnGrant bool
 }
 
-// Model holds the whole-org policy graph in plain maps. Eventual consistency is
+// Model holds the whole-org policy graph. The graph proper (locations,
+// schedules, portals, groups, roles and the rest) is small and held parsed in
+// plain maps; credentials and users grow with the site, so they live in the
+// Records and Decide reads the two a tap needs. Eventual consistency is
 // fail-safe: an unknown credential, a user referencing a not-yet-synced role, or
 // no policy at all all deny.
 type Model struct {
 	locations      map[string]locationEntry
-	graph          policy.Policy
+	graph          policy.Policy                  // Creds and Users stay nil: see Records
+	records        Records                        // credentials and users, as KV values under their keys
 	controllers    map[string]policykv.Controller // controller code -> controller (for model/location)
 	bindings       map[string]Binding             // portal code -> hardware binding
 	holidayRecords map[string]policykv.Holiday    // holiday id -> record (graph.Holidays is rebuilt from this)
@@ -69,10 +73,15 @@ type Model struct {
 	areas          map[string]policykv.Area       // area code -> record
 }
 
-// NewModel returns an empty model. An empty model denies everything.
-func NewModel() *Model {
+// NewModel returns an empty model that keeps credentials and users in a map.
+// An empty model denies everything.
+func NewModel() *Model { return NewModelWith(MapRecords{}) }
+
+// NewModelWith returns an empty model that keeps credentials and users in r.
+func NewModelWith(r Records) *Model {
 	return &Model{
 		locations:      make(map[string]locationEntry),
+		records:        r,
 		controllers:    make(map[string]policykv.Controller),
 		bindings:       make(map[string]Binding),
 		holidayRecords: make(map[string]policykv.Holiday),
@@ -82,10 +91,8 @@ func NewModel() *Model {
 		graph: policy.Policy{
 			Schedules: make(map[string]policy.Schedule),
 			Portals:   make(map[string]policy.Portal),
-			Users:     make(map[string]policy.User),
 			Roles:     make(map[string]policy.Role),
 			Groups:    make(map[string]policy.AccessGroup),
-			Creds:     make(map[string]policy.Credential),
 			Holidays:  make(map[string]policy.HolidaySet),
 			Areas:     make(map[string]policy.Area),
 			Outputs:   make(map[string]policy.Output),
@@ -188,26 +195,28 @@ func (m *Model) Apply(key string, value []byte) (bool, error) {
 		if err := unmarshal(value, &w); err != nil {
 			return false, err
 		}
-		m.graph.Users[w.ID] = policy.User{ID: w.ID, Status: w.Status, Roles: w.Roles}
+		if err := m.records.Put(key, value); err != nil {
+			return false, fmt.Errorf("storing user: %w", err)
+		}
 
 	case strings.HasPrefix(key, policykv.PrefixCred):
 		var w policykv.Credential
 		if err := unmarshal(value, &w); err != nil {
 			return false, err
 		}
-		validFrom, ok1 := parseOptionalTime(w.ValidFrom)
-		validUntil, ok2 := parseOptionalTime(w.ValidUntil)
-		if !ok1 || !ok2 {
+		if _, ok := toCredential(w); !ok {
 			// The mirror always emits RFC 3339, so an unparseable bound means a
 			// corrupt value. Fail closed: drop the credential entirely (a tap then
 			// reads as deny_unknown_credential) rather than honor a half-parsed one.
-			delete(m.graph.Creds, w.Value)
-			return false, fmt.Errorf("credential has unparseable validity date (validFrom %q, validUntil %q), dropping (fail closed)",
+			problem := fmt.Errorf("credential has unparseable validity date (validFrom %q, validUntil %q), dropping (fail closed)",
 				w.ValidFrom, w.ValidUntil)
+			if err := m.records.Delete(key); err != nil {
+				problem = fmt.Errorf("%w; and dropping it failed: %v", problem, err)
+			}
+			return false, problem
 		}
-		m.graph.Creds[w.Value] = policy.Credential{
-			Value: w.Value, User: w.User, Status: w.Status,
-			ValidFrom: validFrom, ValidUntil: validUntil,
+		if err := m.records.Put(key, value); err != nil {
+			return false, fmt.Errorf("storing credential: %w", err)
 		}
 
 	case strings.HasPrefix(key, policykv.PrefixAuxInput):
@@ -242,9 +251,11 @@ func (m *Model) Apply(key string, value []byte) (bool, error) {
 	return true, nil
 }
 
-// Remove deletes one KV record from the matching map. It returns false for an
-// unknown key prefix.
-func (m *Model) Remove(key string) bool {
+// Remove deletes one KV record from the matching map, or from the Records for a
+// credential or user. known is false for an unknown key prefix. err is a failed
+// delete from the Records (the board's log is full): the record is still
+// there, so the caller must log it.
+func (m *Model) Remove(key string) (known bool, err error) {
 	switch {
 	case strings.HasPrefix(key, policykv.PrefixLocation):
 		delete(m.locations, strings.TrimPrefix(key, policykv.PrefixLocation))
@@ -264,10 +275,8 @@ func (m *Model) Remove(key string) bool {
 		delete(m.graph.Groups, strings.TrimPrefix(key, policykv.PrefixGroup))
 	case strings.HasPrefix(key, policykv.PrefixRole):
 		delete(m.graph.Roles, strings.TrimPrefix(key, policykv.PrefixRole))
-	case strings.HasPrefix(key, policykv.PrefixUser):
-		delete(m.graph.Users, strings.TrimPrefix(key, policykv.PrefixUser))
-	case strings.HasPrefix(key, policykv.PrefixCred):
-		delete(m.graph.Creds, strings.TrimPrefix(key, policykv.PrefixCred))
+	case strings.HasPrefix(key, policykv.PrefixUser), strings.HasPrefix(key, policykv.PrefixCred):
+		return true, m.records.Delete(key)
 	case strings.HasPrefix(key, policykv.PrefixAuxInput):
 		delete(m.auxInputs, strings.TrimPrefix(key, policykv.PrefixAuxInput))
 	case strings.HasPrefix(key, policykv.PrefixAuxOutput):
@@ -279,14 +288,16 @@ func (m *Model) Remove(key string) bool {
 		delete(m.areas, code)
 		delete(m.graph.Areas, code)
 	default:
-		return false
+		return false, nil
 	}
-	return true
+	return true, nil
 }
 
 // Decide resolves the portal's location timezone and delegates to the pure
-// policy.Decide. Effective posture is supplied by the caller (standing value,
-// possibly overridden by a runtime command).
+// policy.Decide, with the credential presented and its user read from the
+// Records. Effective posture is supplied by the caller (standing value,
+// possibly overridden by a runtime command). Decide writes nothing the Model
+// shares, so concurrent callers under a read lock are safe.
 func (m *Model) Decide(posture, cred, portal string, atUTC time.Time) policy.Decision {
 	loc := time.UTC
 	if ap, ok := m.graph.Portals[portal]; ok {
@@ -294,7 +305,9 @@ func (m *Model) Decide(posture, cred, portal string, atUTC time.Time) policy.Dec
 			loc = le.loc
 		}
 	}
-	return policy.Decide(&m.graph, loc, posture, cred, portal, atUTC)
+	g := m.graph // a shallow copy: the maps are shared and only read
+	g.Creds, g.Users = m.tapGraph(cred)
+	return policy.Decide(&g, loc, posture, cred, portal, atUTC)
 }
 
 // DecideCommandGrant delegates to the pure policy.DecideCommandGrant. Effective
@@ -534,12 +547,13 @@ func (m *Model) AuxOutput(code string) (policykv.AuxOutput, bool) {
 }
 
 // Counts returns the number of records loaded per kind, for the diagnostics
-// page ("what actually synced to this box").
+// page ("what actually synced to this box"). Credentials and users read -1
+// when the Records cannot count them cheaply.
 func (m *Model) Counts() map[string]int {
 	return map[string]int{
 		"portals":     len(m.graph.Portals),
-		"credentials": len(m.graph.Creds),
-		"users":       len(m.graph.Users),
+		"credentials": count(m.records, policykv.PrefixCred),
+		"users":       count(m.records, policykv.PrefixUser),
 		"roles":       len(m.graph.Roles),
 		"groups":      len(m.graph.Groups),
 		"schedules":   len(m.graph.Schedules),
@@ -628,20 +642,6 @@ func (m *Model) rebuildHolidays() {
 		}
 	}
 	m.graph.Holidays = out
-}
-
-// parseOptionalTime parses an optional RFC 3339 timestamp. An empty string is a
-// valid "unbounded" value (zero time, ok). A non-empty value that fails to parse
-// returns ok=false so the caller can fail closed.
-func parseOptionalTime(s string) (time.Time, bool) {
-	if s == "" {
-		return time.Time{}, true
-	}
-	t, err := time.Parse(time.RFC3339, s)
-	if err != nil {
-		return time.Time{}, false
-	}
-	return t.UTC(), true
 }
 
 func toSet(codes []string) map[string]struct{} {

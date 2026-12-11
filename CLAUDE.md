@@ -189,7 +189,9 @@ events collection (UI) ◄── internal/audit ◄── ACC_EVENTS JetStream �
   so KV stays human-readable and self-contained.
 - **PolicyStore** (`internal/controller/policystore.go`) watches `WatchAll` and applies each record to a
   `core.Model` (`internal/core/model.go`: the parsed maps and the questions asked of them, pure, no I/O) behind
-  an RWMutex; the store keeps the watch, cache, metrics and logging. The model resolves each location's timezone
+  an RWMutex; the store keeps the watch, cache, metrics and logging. Credentials and users are not parsed maps:
+  the model keeps their KV values in its `core.Records` (here `MapRecords`; on the ESP32 board, a log in flash)
+  and `Decide` reads the two a tap needs. The model resolves each location's timezone
   once on apply (hot path never calls `LoadLocation`). Self-heals across NATS
   reconnects: `Resync` (wired to the reconnect handler) stops the watcher so `runWatch` re-creates it
   (`WatchAll` re-delivers every key = full re-sync). On each applied change and each sync sentinel the store

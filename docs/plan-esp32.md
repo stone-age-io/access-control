@@ -1,8 +1,9 @@
 # Plan: the controller on an ESP32-S3
 
 > **Status: Phase 0 (the spike) is done on a PC.** A board is on order. Phase 2
-> is under way: five of its six slices (policy, doors, taps and commands, aux
-> and fire, the reconcilers) are in `internal/core`. This file is the record of
+> is done: all six slices (policy, doors, taps and commands, aux and fire, the
+> reconcilers, credentials and users) are in `internal/core`, and the spike runs
+> it. This file is the record of
 > *why the work is scoped this way* and can be deleted once the phases land and
 > the reference docs cover them.
 
@@ -171,8 +172,14 @@ green:
    strike hold, `Portals.Status` the deduplicated status shadow. The tick
    itself stays a loop over the driven portals in the runtime: a hold, a
    status write and a `no_entry` check each.
-6. **Credentials and users through `Get(key)`**, so the board can read them
-   from its log.
+6. **Credentials and users through `Get(key)` (done).** A `Model` keeps them
+   in its `Records` (`Get`, `Put`, `Delete`), as KV values under their keys,
+   and `Decide` reads the credential presented and its user. The controller
+   uses `MapRecords`, a map; the spike's WASM build uses its log, so the spike
+   now runs `internal/core` itself, and its trimmed copy is gone. A write the
+   log refuses (full) is reported by `Apply` or `Remove`, never swallowed. The
+   cost: two small maps per tap, so concurrent readers share nothing they write
+   (34 to 43 µs a decide under wazero).
 
 Done when: the core package imports no driver, NATS, `sync` or wall-clock
 code; the existing controller tests pass (moved where they test rules); and the

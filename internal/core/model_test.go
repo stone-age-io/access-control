@@ -2,8 +2,11 @@ package core
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/stone-age-io/access-control/internal/policy"
 )
 
 // The controller's tests cover the rules through PolicyStore. These cover what
@@ -33,8 +36,81 @@ func TestApplyReportsProblems(t *testing.T) {
 	if got := m.Counts()["roles"]; got != 1 {
 		t.Errorf("roles = %d, want the one good record kept", got)
 	}
-	if !m.Remove("role.staff") || m.Remove("nope.x") {
-		t.Error("Remove should report true for a known prefix, false for an unknown one")
+	if known, err := m.Remove("role.staff"); !known || err != nil {
+		t.Errorf("Remove(role.staff) = %v, %v; want known", known, err)
+	}
+	if known, _ := m.Remove("nope.x"); known {
+		t.Error("Remove(nope.x) reported a known prefix")
+	}
+}
+
+// Credentials and users live in the Records, as their KV values under their
+// keys, and are read back per tap.
+func TestCredentialsAndUsersInRecords(t *testing.T) {
+	r := MapRecords{}
+	m := NewModelWith(r)
+	for _, rec := range [][2]string{
+		{"location.hq", `{"code":"hq","timezone":"UTC"}`},
+		{"sched.always", `{"code":"always","windows":[{"days":[0,1,2,3,4,5,6],"start":"00:00","end":"24:00"}]}`},
+		{"portal.front", `{"code":"front","type":"door","location":"hq","posture":"secure"}`},
+		{"group.all", `{"code":"all","portals":["front"],"schedule":"always"}`},
+		{"role.staff", `{"code":"staff","groups":["all"]}`},
+		{"user.u1", `{"id":"u1","status":"active","roles":["staff"]}`},
+		{"cred.c1", `{"value":"c1","user":"u1","status":"active"}`},
+		// Filed under a key that does not match: reads as absent.
+		{"cred.c2", `{"value":"c9","user":"u1","status":"active"}`},
+	} {
+		if ok, err := m.Apply(rec[0], []byte(rec[1])); !ok || err != nil {
+			t.Fatalf("Apply(%s) = %v, %v", rec[0], ok, err)
+		}
+	}
+	if _, ok := r["cred.c1"]; !ok || len(r) != 3 {
+		t.Errorf("records = %v, want the two credentials and the user, and nothing else", r)
+	}
+	if c := m.Counts(); c["credentials"] != 2 || c["users"] != 1 {
+		t.Errorf("counts = %v, want 2 credentials, 1 user", c)
+	}
+	at := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	if d := m.Decide("secure", "c1", "front", at); !d.Allow || d.User != "u1" {
+		t.Errorf("c1: %+v, want an allow for u1", d)
+	}
+	for _, cred := range []string{"c2", "c9"} {
+		if d := m.Decide("secure", cred, "front", at); d.Allow {
+			t.Errorf("%s (filed under the wrong key): %+v, want a deny", cred, d)
+		}
+	}
+	if known, err := m.Remove("user.u1"); !known || err != nil {
+		t.Fatalf("Remove(user.u1) = %v, %v", known, err)
+	}
+	if d := m.Decide("secure", "c1", "front", at); d.Allow || d.Reason != policy.ReasonDenyRevoked {
+		t.Errorf("after the user is removed: %+v, want deny_revoked", d)
+	}
+}
+
+// failingRecords is a full log: it reads, every write fails, and it keeps no
+// count per kind.
+type failingRecords map[string][]byte
+
+func (r failingRecords) Get(key string) ([]byte, bool) { v, ok := r[key]; return v, ok }
+func (failingRecords) Put(string, []byte) error        { return errors.New("log full") }
+func (failingRecords) Delete(string) error             { return errors.New("log full") }
+
+// A write that fails is reported, never swallowed: a credential not stored is
+// not applied, and one not deleted is still there.
+func TestRecordsWriteFailures(t *testing.T) {
+	r := failingRecords{"cred.c1": []byte(`{"value":"c1","user":"u1","status":"active"}`)}
+	m := NewModelWith(r)
+	if ok, err := m.Apply("cred.c2", []byte(`{"value":"c2","user":"u1","status":"active"}`)); ok || err == nil {
+		t.Errorf("Apply on a full log = %v, %v; want not applied, with an error", ok, err)
+	}
+	if known, err := m.Remove("cred.c1"); !known || err == nil {
+		t.Errorf("Remove on a full log = %v, %v; want an error", known, err)
+	}
+	if _, err := m.Apply("cred.c1", []byte(`{"value":"c1","validFrom":"soon"}`)); err == nil || !strings.Contains(err.Error(), "dropping it failed") {
+		t.Errorf("a bad date on a full log: %v, want the failed drop reported", err)
+	}
+	if c := m.Counts(); c["credentials"] != -1 {
+		t.Errorf("credentials = %d, want -1 (these Records cannot count)", c["credentials"])
 	}
 }
 

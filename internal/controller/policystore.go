@@ -592,10 +592,15 @@ func (s *PolicyStore) apply(key string, value []byte) bool {
 // remove deletes one KV record from the model under the write lock.
 func (s *PolicyStore) remove(key string) {
 	s.mu.Lock()
-	removed := s.model.Remove(key)
+	known, err := s.model.Remove(key)
 	s.mu.Unlock()
-	if !removed {
+	if !known {
 		s.log.Warn("policystore: unknown key prefix on delete, ignoring", "key", key)
+		return
+	}
+	if err != nil {
+		// The map never fails; a log store that is full does, and the record stays.
+		s.log.Error("policystore: delete failed, record kept", "key", key, "error", err)
 		return
 	}
 	s.m.IncKVApply("delete")
