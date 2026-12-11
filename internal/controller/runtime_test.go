@@ -351,7 +351,7 @@ func TestRuntimeIgnoresCommandsForUndrivenPortal(t *testing.T) {
 		t.Errorf("emitted %d events for an undriven portal, want 0: %+v", len(emit.events), emit.events)
 	}
 	rt.mu.RLock()
-	_, has := rt.overrides["side-gate"]
+	has := rt.portals.Override("side-gate") != ""
 	rt.mu.RUnlock()
 	if has {
 		t.Errorf("stored an override for an undriven portal")

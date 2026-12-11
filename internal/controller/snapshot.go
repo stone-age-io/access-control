@@ -81,11 +81,8 @@ func (r *Runtime) Snapshot(at time.Time) RuntimeSnapshot {
 	r.mu.RLock()
 	portals := make(map[string]raw, len(r.locks))
 	for code := range r.locks {
-		rw := raw{override: r.overrides[code]}
-		if m := r.monitors[code]; m != nil {
-			rw.door = m.door
-		}
-		portals[code] = rw
+		door, _ := r.portals.Door(code) // none yet: the zero door
+		portals[code] = raw{override: r.portals.Override(code), door: door}
 	}
 	fire := make(map[string]bool, len(r.fire))
 	for loc, on := range r.fire {

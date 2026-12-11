@@ -10,7 +10,6 @@ import (
 	"github.com/stone-age-io/access-control/internal/logger"
 	"github.com/stone-age-io/access-control/internal/metrics"
 	"github.com/stone-age-io/access-control/internal/policy"
-	"github.com/stone-age-io/access-control/internal/statuskv"
 	"github.com/stone-age-io/access-control/internal/subjects"
 )
 
@@ -38,14 +37,6 @@ var (
 	// boundaries, and schedules are minute-grained. A var so tests can shorten it.
 	holdEvalInterval = 10 * time.Second
 )
-
-// doorMonitor is a portal's door-state machine (core.Door, which holds the
-// rules) and the door-open-too-long (DOTL) timer it asks for. Guarded by
-// Runtime.mu — the tap/input loop and the DOTL timer goroutine both touch it.
-type doorMonitor struct {
-	door  core.Door
-	timer *time.Timer
-}
 
 // portalShadow is the last status the runtime published for a portal. The runtime
 // only writes status when these semantic fields change, so the periodic hold-eval
@@ -90,11 +81,13 @@ type Runtime struct {
 	log      *logger.Logger
 	m        *metrics.Metrics
 
-	mu        sync.RWMutex
-	overrides map[string]string       // portal -> runtime posture override (command-driven)
-	fire      map[string]bool         // location -> fire-alarm-input active (suppresses alarms)
-	monitors  map[string]*doorMonitor // portal -> door-state machine
-	shadow    map[string]portalShadow // portal -> last status published (change detection)
+	// mu guards everything below. When a step also reads policy it is taken
+	// before the store's lock (store.View), never after.
+	mu      sync.RWMutex
+	portals *core.Portals           // posture overrides and doors: the rules' state
+	dotl    map[string]*time.Timer  // portal -> door-open-too-long timer a door asked for
+	fire    map[string]bool         // location -> fire-alarm-input active (suppresses alarms)
+	shadow  map[string]portalShadow // portal -> last status published (change detection)
 
 	auxOutputs map[string]*auxOutputState // aux output code -> driven relay
 	auxInputs  map[string]*auxInputState  // aux input code -> observed line
@@ -133,9 +126,9 @@ func NewRuntime(location string, store *PolicyStore, reader drivers.ReaderDriver
 		subs:       subs,
 		log:        log.With("component", "runtime"),
 		m:          m,
-		overrides:  make(map[string]string),
+		portals:    core.NewPortals(),
+		dotl:       make(map[string]*time.Timer),
 		fire:       make(map[string]bool),
-		monitors:   make(map[string]*doorMonitor),
 		shadow:     make(map[string]portalShadow),
 		auxOutputs: make(map[string]*auxOutputState),
 		auxInputs:  make(map[string]*auxInputState),
@@ -163,16 +156,16 @@ func (r *Runtime) SetLock(portal string, lock drivers.LockDriver) {
 
 // DeleteLock disarms the lock driver for a portal. Called by the reconciler when
 // a portal is unassigned or removed from policy. It also tears down the portal's
-// door monitor (and its DOTL timer), tying monitor lifecycle to arming.
+// door (and its DOTL timer), tying door lifecycle to arming. A posture override
+// stays.
 func (r *Runtime) DeleteLock(portal string) {
 	r.mu.Lock()
 	delete(r.locks, portal)
 	delete(r.shadow, portal)
-	if m := r.monitors[portal]; m != nil {
-		if m.timer != nil {
-			m.timer.Stop()
-		}
-		delete(r.monitors, portal)
+	r.portals.ForgetDoor(portal)
+	if t := r.dotl[portal]; t != nil {
+		t.Stop()
+		delete(r.dotl, portal)
 	}
 	r.mu.Unlock()
 	// The writer owns its keys' lifecycle: drop the shadow when the portal leaves.
@@ -225,10 +218,8 @@ func (r *Runtime) writeStatus(portal string, at time.Time) {
 	location, _ := r.portalAddr(portal)
 
 	r.mu.Lock()
-	door, held := statuskv.DoorUnknown, false
-	if m := r.monitors[portal]; m != nil {
-		door, held = m.door.Status(r.input != nil)
-	}
+	d, _ := r.portals.Door(portal) // none yet: the zero door, unknown and not held
+	door, held := d.Status(r.input != nil)
 	cur := portalShadow{door: door, posture: posture, source: source, held: held}
 	if prev, ok := r.shadow[portal]; ok && prev == cur {
 		r.mu.Unlock()
@@ -291,8 +282,7 @@ func (r *Runtime) sweepNoEntry(portal string, at time.Time) {
 	observable := r.input != nil && ok && b.DpsInput != 0
 
 	r.mu.Lock()
-	m := r.monitors[portal]
-	noEntry := m != nil && m.door.NoEntry(at, observable) // clears it: one alarm per grant
+	noEntry := r.portals.NoEntry(portal, at, observable) // clears it: one alarm per grant
 	r.mu.Unlock()
 
 	if noEntry {
@@ -346,9 +336,13 @@ func (r *Runtime) Run(ctx context.Context) error {
 	}
 }
 
+// handleTap decides a tap (core.Portals.Tap, which also opens the door's grant
+// window on an allow), records and emits it, and pulses the lock on an allow.
 func (r *Runtime) handleTap(tap drivers.Tap) {
-	posture, _, _ := r.effectivePosture(tap.Portal, tap.At) // unresolved falls back to standing (fail-safe)
-	d := r.store.Decide(posture, tap.Credential, tap.Portal, tap.At)
+	var d policy.Decision
+	r.mu.Lock()
+	r.store.View(func(m *core.Model) { d = r.portals.Tap(m, tap.Portal, tap.Credential, tap.At) })
+	r.mu.Unlock()
 	r.m.IncDecision(d.Allow, d.Reason)
 	r.decisions.add(DecisionRecord{
 		At: tap.At, Portal: tap.Portal, Cred: tap.Credential,
@@ -378,9 +372,6 @@ func (r *Runtime) handleTap(tap drivers.Tap) {
 		"allow", d.Allow, "reason", d.Reason, "user", d.User)
 
 	if d.Allow {
-		// Open the grant window so the imminent door-open reads as authorized,
-		// not forced.
-		r.noteGrant(tap.Portal, tap.At)
 		if lock, ok := r.lockFor(tap.Portal); ok {
 			if err := lock.Pulse(d.Pulse); err != nil {
 				r.log.Error("lock pulse failed", "portal", tap.Portal, "error", err)
@@ -399,8 +390,7 @@ func (r *Runtime) handleInput(ev drivers.InputEvent) {
 		r.handleDPS(ev.Portal, ev.Closed, ev.At)
 	case drivers.InputREX:
 		if ev.Active {
-			r.noteREX(ev.Portal, ev.At)
-			r.maybeRexUnlock(ev.Portal)
+			r.handleREX(ev.Portal, ev.At)
 		}
 	case drivers.InputAux:
 		r.setAuxInput(ev.Portal, ev.Active, ev.At)
@@ -420,9 +410,8 @@ func (r *Runtime) handleDPS(portal string, closed bool, at time.Time) {
 	}
 
 	r.mu.Lock()
-	m := r.monitorFor(portal)
-	res := m.door.DPS(closed, at, heldOpen)
-	r.runDOTL(portal, m, res)
+	res := r.portals.DPS(portal, closed, at, heldOpen)
+	r.runDOTL(portal, res)
 	r.mu.Unlock()
 
 	switch res.Alarm {
@@ -439,13 +428,13 @@ func (r *Runtime) handleDPS(portal string, closed bool, at time.Time) {
 
 // runDOTL stops and starts the portal's door-open-too-long timer as a door
 // result asks. Must be called holding r.mu.
-func (r *Runtime) runDOTL(portal string, m *doorMonitor, res core.DoorResult) {
-	if res.StopTimer && m.timer != nil {
-		m.timer.Stop()
-		m.timer = nil
+func (r *Runtime) runDOTL(portal string, res core.DoorResult) {
+	if t := r.dotl[portal]; res.StopTimer && t != nil {
+		t.Stop()
+		delete(r.dotl, portal)
 	}
 	if res.Timer > 0 {
-		m.timer = time.AfterFunc(res.Timer, func() { r.onDOTL(portal) })
+		r.dotl[portal] = time.AfterFunc(res.Timer, func() { r.onDOTL(portal) })
 	}
 }
 
@@ -454,10 +443,7 @@ func (r *Runtime) runDOTL(portal string, m *doorMonitor, res core.DoorResult) {
 // timer goroutine.
 func (r *Runtime) onDOTL(portal string) {
 	r.mu.Lock()
-	var res core.DoorResult
-	if m := r.monitors[portal]; m != nil {
-		res = m.door.HeldTimer()
-	}
+	res := r.portals.HeldTimer(portal)
 	r.mu.Unlock()
 	if res.Alarm == "" {
 		return
@@ -471,49 +457,29 @@ func (r *Runtime) onDOTL(portal string) {
 // and marks the grant as awaiting its door-open (see sweepNoEntry).
 func (r *Runtime) noteGrant(portal string, at time.Time) {
 	r.mu.Lock()
-	r.monitorFor(portal).door.Grant(at)
+	r.portals.Granted(portal, at)
 	r.mu.Unlock()
 }
 
-// noteREX opens the authorized-open window after a request-to-exit press, so an
-// egress doesn't read as forced.
-func (r *Runtime) noteREX(portal string, at time.Time) {
+// handleREX steps a request-to-exit press through the portal's state (see
+// core.Portals.REX) and pulses the strike when the portal is bound with
+// rex_unlock.
+func (r *Runtime) handleREX(portal string, at time.Time) {
+	var unlock bool
+	var pulse int
 	r.mu.Lock()
-	r.monitorFor(portal).door.REX(at)
+	r.store.View(func(m *core.Model) { unlock, pulse = r.portals.REX(m, portal, at) })
 	r.mu.Unlock()
-}
-
-// maybeRexUnlock pulses the strike on a REX press when the portal is configured
-// for it (rex_unlock). By default REX only opens the authorized-open window (so
-// egress doesn't read as forced) and egress is mechanical; with rex_unlock the
-// controller also releases the electric strike for the portal's pulse duration.
-func (r *Runtime) maybeRexUnlock(portal string) {
-	b, ok := r.store.Binding(portal)
-	if !ok || !b.RexUnlock {
+	if !unlock {
 		return
 	}
 	lock, ok := r.lockFor(portal)
 	if !ok {
 		return
 	}
-	pulse := 0
-	if ap, ok := r.store.Portal(portal); ok {
-		pulse = ap.PulseSeconds
-	}
 	if err := lock.Pulse(pulse); err != nil {
 		r.log.Error("rex unlock pulse failed", "portal", portal, "error", err)
 	}
-}
-
-// monitorFor returns the portal's door monitor, creating it on first use. Must be
-// called holding r.mu.
-func (r *Runtime) monitorFor(portal string) *doorMonitor {
-	m := r.monitors[portal]
-	if m == nil {
-		m = &doorMonitor{}
-		r.monitors[portal] = m
-	}
-	return m
 }
 
 // effectivePosture returns the effective posture for a portal at the given
@@ -526,9 +492,9 @@ func (r *Runtime) monitorFor(portal string) *doorMonitor {
 // ("", standing, true).
 func (r *Runtime) effectivePosture(portal string, at time.Time) (posture, source string, resolved bool) {
 	r.mu.RLock()
-	override := r.overrides[portal] // "" when absent
-	r.mu.RUnlock()
-	return r.store.ResolvePosture(portal, override, at)
+	defer r.mu.RUnlock()
+	r.store.View(func(m *core.Model) { posture, source, resolved = r.portals.Posture(m, portal, at) })
+	return posture, source, resolved
 }
 
 // portalAddr resolves a portal's location and type for subject construction. It
@@ -556,18 +522,15 @@ func (r *Runtime) drives(portal string) bool {
 }
 
 // acceptCommand is the gate every command that drives a portal's lock passes
-// (cmd.posture, its clear, and cmd.grant). Beyond drives, it refuses while the
-// store holds no policy: a box that armed its portals from the bindings snapshot
-// has their hardware but no posture and no lockdown, so an unlocked override or a
-// door-pop there would act on a door whose policy this box has never seen. A full
-// cache load counts as policy. Commands are fire-and-forget, so the refusal is a
-// log line.
+// (cmd.posture, its clear, and cmd.grant); see core.CommandRefusal for the rule.
+// Commands are fire-and-forget, so a refusal is a log line.
 func (r *Runtime) acceptCommand(portal, command string) bool {
-	if !r.drives(portal) {
+	state, _ := r.store.SyncStatus()
+	switch core.CommandRefusal(r.drives(portal), state) {
+	case core.RefuseNotDriven:
 		r.log.Debug("ignoring command for portal not driven here", "command", command, "portal", portal)
 		return false
-	}
-	if state, _ := r.store.SyncStatus(); state == "loading" {
+	case core.RefuseNoPolicy:
 		r.log.Warn("refusing command: policy not synced", "command", command, "portal", portal)
 		return false
 	}
@@ -583,7 +546,7 @@ func (r *Runtime) SetPosture(portal, posture, actor, reason string, at time.Time
 		return
 	}
 	r.mu.Lock()
-	r.overrides[portal] = posture
+	r.portals.SetOverride(portal, posture)
 	r.mu.Unlock()
 	r.applyHold(portal, at) // reflect the override on the strike now (lockdown is instant)
 	r.emitState(portal, posture, actor, reason, at)
@@ -597,7 +560,7 @@ func (r *Runtime) ClearPosture(portal, actor, reason string, at time.Time) {
 		return
 	}
 	r.mu.Lock()
-	delete(r.overrides, portal)
+	r.portals.ClearOverride(portal)
 	r.mu.Unlock()
 	r.applyHold(portal, at) // strike follows the now-effective (scheduled/standing) posture
 	effective, _, _ := r.effectivePosture(portal, at)
@@ -613,13 +576,12 @@ func (r *Runtime) ClearPosture(portal, actor, reason string, at time.Time) {
 // value); empty means an operator command, which is what every publisher before
 // the badge tier sent.
 //
-// The grant passes the portal's posture gate first (policy.DecideCommandGrant):
+// The grant passes the portal's posture gate first (core.Portals.CommandGrant):
 // under an effective lockdown or disabled posture it is refused, the strike is not
-// touched, and the tap event records the denial. This is the only place that can
-// enforce a cmd.posture override, which never leaves this process. accessd's
-// badge path decides over KV and so sees standing and scheduled posture only. The
-// gate is the same for every source; see DecideCommandGrant for why operator
-// door-pops are not exempt.
+// touched, and the tap event records the denial. accessd's badge path decides over
+// KV and so sees standing and scheduled posture only. The gate is the same for
+// every source; see policy.DecideCommandGrant for why operator door-pops are not
+// exempt.
 func (r *Runtime) Grant(portal string, seconds int, actor, reason, source string) {
 	if !r.acceptCommand(portal, "grant") {
 		return
@@ -628,8 +590,13 @@ func (r *Runtime) Grant(portal string, seconds int, actor, reason, source string
 		source = subjects.SourceCommand
 	}
 	now := time.Now().UTC()
-	posture, postureSource, _ := r.effectivePosture(portal, now) // unresolved falls back to standing (fail-safe), as handleTap
-	d := r.store.DecideCommandGrant(posture, portal)
+	var d policy.Decision
+	var posture, postureSource string
+	r.mu.RLock() // CommandGrant changes no state
+	r.store.View(func(m *core.Model) {
+		d, posture, postureSource, seconds = r.portals.CommandGrant(m, portal, seconds, now)
+	})
+	r.mu.RUnlock()
 	if !d.Allow {
 		r.log.Warn("command grant refused",
 			"portal", portal, "posture", posture, "postureSource", postureSource,
@@ -638,9 +605,6 @@ func (r *Runtime) Grant(portal string, seconds int, actor, reason, source string
 		return
 	}
 
-	if seconds <= 0 {
-		seconds = d.Pulse
-	}
 	lock, _ := r.lockFor(portal) // acceptCommand guaranteed presence above
 	if err := lock.Pulse(seconds); err != nil {
 		r.log.Error("command grant pulse failed", "portal", portal, "error", err)

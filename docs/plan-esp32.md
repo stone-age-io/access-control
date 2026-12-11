@@ -1,9 +1,10 @@
 # Plan: the controller on an ESP32-S3
 
 > **Status: Phase 0 (the spike) is done on a PC.** A board is on order. Phase 2
-> is under way: two slices (KV apply and the policy queries, then the door
-> state machine) are in `internal/core`. This file is the record of *why the work is scoped this way*
-> and can be deleted once the phases land and the reference docs cover them.
+> is under way: three of its six slices (policy, doors, taps and commands) are
+> in `internal/core`. This file is the record of *why the work is scoped this
+> way* and can be deleted once the phases land and the reference docs cover
+> them.
 
 A work plan, not a reference. It covers running `access-controller` with full
 feature parity on a KinCony **F8** (the reference board) or **B8**: ESP32-S3,
@@ -149,9 +150,14 @@ green:
    caller runs the one timer per door, so the board can run it on its own
    clock. Alarm suppression, intrusion and the status shadow stay in the
    runtime until slices 4 and 5.
-3. **Taps and commands.** The tap loop's decision and its effects, and the
-   command gates (refused while loading, posture override, aux outputs).
-4. **Aux inputs, fire and the area roll-up.**
+3. **Taps and commands (done).** `core.Portals` holds each driven portal's
+   posture override and door, and decides a tap, a REX press (with
+   `rex_unlock`) and a commanded grant against the `Model`. `CommandRefusal`
+   is the gate (not driven here, or no policy yet). The runtime steps it under
+   its own lock and the store's (`PolicyStore.View`, always in that order),
+   then pulses locks and emits events. Event subjects and payloads stay in the
+   runtime: `internal/subjects` imports NATS.
+4. **Aux inputs and outputs, fire and the area roll-up.**
 5. **The reconcilers' desired sets and the hold-eval tick.**
 6. **Credentials and users through `Get(key)`**, so the board can read them
    from its log.

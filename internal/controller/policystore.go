@@ -90,6 +90,16 @@ func NewPolicyStore(bindKV KVBinder, log *logger.Logger, m *metrics.Metrics) *Po
 	}
 }
 
+// View runs fn with the model under the read lock, for a step of the runtime's
+// core state that reads policy (a tap, a commanded grant). fn must not call
+// back into the store: the lock is not reentrant. The runtime holds its own
+// lock around View, never the other way round.
+func (s *PolicyStore) View(fn func(m *core.Model)) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	fn(s.model)
+}
+
 // The questions the runtime and the reconcilers ask of policy. Each is the
 // core.Model method of the same name, under the read lock; see there for the
 // rules.
@@ -100,13 +110,6 @@ func (s *PolicyStore) Decide(posture, cred, portal string, atUTC time.Time) poli
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.model.Decide(posture, cred, portal, atUTC)
-}
-
-// DecideCommandGrant decides a commanded grant at the given effective posture.
-func (s *PolicyStore) DecideCommandGrant(posture, portal string) policy.Decision {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.model.DecideCommandGrant(posture, portal)
 }
 
 // ResolvePosture computes a portal's effective posture, its source, and whether
