@@ -3,7 +3,8 @@
 > **Status: Phase 0 (the spike) is done on a PC.** A board is on order. Phase 2
 > is done: all six slices (policy, doors, taps and commands, aux and fire, the
 > reconcilers, credentials and users) are in `internal/core`, and the spike runs
-> it. This file is the record of
+> it. Phase 3 is done: CI fails if the TinyGo build and native Go disagree.
+> This file is the record of
 > *why the work is scoped this way* and can be deleted once the phases land and
 > the reference docs cover them.
 
@@ -28,8 +29,8 @@ doing for the Linux controller alone.
 - [Decisions taken up front](#decisions-taken-up-front) — settled; don't re-litigate mid-build
 - [Decisions still open](#decisions-still-open) — each needed before the phase named
 - [Phase 1 — the board run](#phase-1--the-board-run) (when the board arrives)
-- [Phase 2 — extract the pure core](#phase-2--extract-the-pure-core) (Linux only; can start now)
-- [Phase 3 — conformance in CI](#phase-3--conformance-in-ci)
+- [Phase 2 — extract the pure core](#phase-2--extract-the-pure-core) (done)
+- [Phase 3 — conformance in CI](#phase-3--conformance-in-ci-done) (done)
 - [Phase 4 — the board shell](#phase-4--the-board-shell)
 - [Phase 5 — security, updates, provisioning](#phase-5--security-updates-provisioning)
 - [Phase 6 — field test](#phase-6--field-test)
@@ -185,7 +186,7 @@ Done when: the core package imports no driver, NATS, `sync` or wall-clock
 code; the existing controller tests pass (moved where they test rules); and the
 Linux controller behaves exactly as before. It ships as an ordinary release.
 
-## Phase 3 — conformance in CI
+## Phase 3 — conformance in CI (done)
 
 Make the spike's fixture and wazero runner a CI job over the real core: build
 it with TinyGo, run the fixture, and fail if the WASM build and native Go give a
@@ -195,6 +196,17 @@ events as Phase 2 makes them events.
 TinyGo 0.41.1 supports Go up to 1.26 and `go.mod` says 1.27, so the job builds
 from a temporary copy with a 1.26 `go.mod`, as the spike's `build-tinygo.ps1`
 does. Drop that step once TinyGo supports 1.27.
+
+Done: the `wasm-conformance` job in `ci.yml` installs TinyGo and wasm-opt
+(pinned), runs `build-tinygo.ps1` under pwsh, writes the fixture with native Go,
+and plays it through the TinyGo build in wazero, memory capped at 8 MB. Besides
+the taps, the fixture holds a script of events that `spike/wamr/events` plays
+against the core the same way in both builds: grants, forced and held-open
+alarms, no-entry, REX, scheduled and overridden posture, the strike hold, the
+status shadow, commands, intrusion, fire suppression and aux outputs. Every
+pass of the run replays them from a fresh start, after the compaction and the
+reboot too. The reconcilers' steps are not in the script yet; they are plain
+comparisons with no arithmetic or time in them.
 
 ## Phase 4 — the board shell
 

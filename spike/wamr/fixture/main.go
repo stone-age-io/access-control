@@ -1,15 +1,19 @@
-// Command fixture writes the spike's test data: a site's policy as KV records,
-// then taps to check, each with the reason native Go gives.
+// Command fixture writes the conformance test data: a site's policy as KV
+// records, then taps to check, then a script of events (taps, door contacts,
+// timers, commands, aux points), each with the result native Go gives.
 //
-// A WASM build passes when it gives the same reason for every check. The
-// expected reasons come from running the same core natively, so the file is a
-// small conformance test: native and WASM must agree.
+// A WASM build passes when it gives the same result for every line. The
+// expected results come from running the same core natively, so the file is a
+// conformance test: native and WASM must agree. CI runs it (the
+// wasm-conformance job).
 //
 // The file is plain text, one record per line, fields split by tabs:
 //
 //	put    <key>  <json value>
 //	check  <credential>  <portal>  <unix seconds>  <expected reason>
+//	event  <event fields...>  <expected result>
 //
+// An event's fields are a line for events.Play; the result is the last field.
 // encoding/json never writes a raw tab, so a tab can always split a line.
 package main
 
@@ -20,10 +24,13 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/stone-age-io/access-control/internal/core"
 	"github.com/stone-age-io/access-control/internal/policykv"
+	"github.com/stone-age-io/access-control/spike/wamr/events"
 )
 
 func main() {
@@ -49,7 +56,7 @@ func main() {
 		fmt.Fprintf(w, "put\t%s\t%s\n", key, b)
 	}
 
-	put("location.hq", policykv.Location{Code: "hq", Name: "HQ", Timezone: "UTC"})
+	put("location.hq", policykv.Location{Code: "hq", Name: "HQ", Timezone: "UTC", FAISuppress: true})
 	put("sched.weekday", policykv.Schedule{Code: "weekday", ObserveHolidays: true,
 		Windows: []policykv.Window{{Days: []int{1, 2, 3, 4, 5}, Start: "08:00", End: "18:00"}}})
 	put("sched.always", policykv.Schedule{Code: "always",
@@ -58,13 +65,20 @@ func main() {
 		{Code: "front", Type: "door", Location: "hq", Posture: "secure", PulseSeconds: 5},
 		{Code: "lab", Type: "door", Location: "hq", Posture: "secure", PulseSeconds: 5},
 		{Code: "vault", Type: "door", Location: "hq", Posture: "lockdown", PulseSeconds: 5},
+		// Unlocked in weekday hours, REX pulses the strike, in an armed area.
+		{Code: "side", Type: "door", Location: "hq", Posture: "secure", PulseSeconds: 4,
+			AutoPosture: "unlocked", AutoSchedule: "weekday", RexUnlock: true, Area: "office"},
 	} {
 		put("portal."+p.Code, p)
 	}
 	put("group.staff", policykv.AccessGroup{Code: "staff", Portals: []string{"front"}, Schedule: "weekday"})
-	put("group.admin", policykv.AccessGroup{Code: "admin", Portals: []string{"front", "lab", "vault"}, Schedule: "always"})
+	put("group.admin", policykv.AccessGroup{Code: "admin", Portals: []string{"front", "lab", "vault", "side"}, Schedule: "always"})
 	put("role.staff", policykv.Role{Code: "staff", Groups: []string{"staff"}})
 	put("role.admin", policykv.Role{Code: "admin", Groups: []string{"admin"}})
+	put("area.office", policykv.Area{Code: "office", Location: "hq", Arm: "armed"})
+	put("auxin.pir", policykv.AuxInput{Code: "pir", Location: "hq", InputIndex: 1, Area: "office", PointType: "intrusion"})
+	put("auxin.smoke", policykv.AuxInput{Code: "smoke", Location: "hq", InputIndex: 2, PointType: "fire"})
+	put("auxout.siren", policykv.AuxOutput{Code: "siren", Location: "hq", RelayIndex: 1, PulseSeconds: 3})
 
 	for i := 0; i < *n; i++ {
 		id := fmt.Sprintf("u%05d", i)
@@ -110,11 +124,104 @@ func main() {
 		}
 	}
 
+	// The event script: one site's day, as the runtime would see it. c00000 is
+	// an admin, c00001 staff, c00003 revoked. Its results come from Play, so a
+	// line here only has to be a sensible thing to happen, not a right answer.
+	W, S := weekday.Unix(), saturday.Unix()
+	t := func(base, sec int64) string { return strconv.FormatInt(base+sec, 10) }
+	script := [][]string{
+		// A grant, the door opens and closes in time; then a forced open.
+		{"tap", "front", "c00000", t(W, 0)},
+		{"dps", "front", "open", t(W, 2), "30"},
+		{"dps", "front", "closed", t(W, 10), "30"},
+		{"dps", "front", "open", t(W, 60), "30"},
+		{"dps", "front", "closed", t(W, 61), "30"},
+		// Held open past its limit, then closed.
+		{"tap", "front", "c00001", t(W, 100)},
+		{"dps", "front", "open", t(W, 101), "5"},
+		{"held", "front"},
+		{"dps", "front", "closed", t(W, 120), "5"},
+		// A grant nobody walks through; a revoked card; staff at the weekend.
+		{"tap", "front", "c00001", t(W, 200)},
+		{"noentry", "front", t(W, 205)},
+		{"noentry", "front", t(W, 215)},
+		{"tap", "front", "c00003", t(W, 300)},
+		{"tap", "front", "c00001", t(S, 0)},
+		{"tap", "ghost", "c00000", t(W, 0)},
+		// REX: front only shunts the alarm, side pulses its strike.
+		{"rex", "front", t(W, 400)},
+		{"dps", "front", "open", t(W, 401), "30"},
+		{"dps", "front", "closed", t(W, 405), "30"},
+		{"rex", "side", t(W, 400)},
+		// Posture: side's schedule unlocks it on a weekday, not at the weekend;
+		// an override wins over both, and a cleared one hands back.
+		{"posture", "side", t(W, 0)},
+		{"posture", "side", t(S, 0)},
+		{"hold", "side", t(W, 0)},
+		{"status", "side", t(W, 0)},
+		{"status", "side", t(W, 1)},
+		{"override", "front", "unlocked"},
+		{"posture", "front", t(W, 500)},
+		{"hold", "front", t(W, 500)},
+		{"status", "front", t(W, 500)},
+		{"tap", "front", "nope", t(W, 501)},
+		{"override", "front", "lockdown"},
+		{"tap", "front", "c00000", t(W, 502)},
+		{"clear", "front"},
+		{"status", "front", t(W, 503)},
+		// Commands: a timed unlock, one at a lockdown portal, one unknown.
+		{"command", "lab", "8", t(W, 600)},
+		{"dps", "lab", "open", t(W, 602), "30"},
+		{"dps", "lab", "closed", t(W, 604), "30"},
+		{"command", "vault", "5", t(W, 600)},
+		{"command", "ghost", "5", t(W, 600)},
+		// A forced open on side, in the armed office: an intrusion.
+		{"dps", "side", "open", t(S, 100), "30"},
+		{"intrusion", "side", t(S, 100)},
+		{"intrusion", "front", t(S, 100)},
+		{"dps", "side", "closed", t(S, 101), "30"},
+		// Aux inputs: an input not driven here; the motion sensor in the armed
+		// office; the smoke detector, and what fire does to alarms.
+		{"input", "pir", "1", t(W, 700)},
+		{"arm-in", "pir", "hq"},
+		{"arm-in", "smoke", "hq"},
+		{"input", "pir", "1", t(W, 701)},
+		{"input", "pir", "1", t(W, 702)},
+		{"input", "pir", "0", t(W, 703)},
+		{"suppress", "hq", "forced"},
+		{"input", "smoke", "1", t(W, 710)},
+		{"fire", "hq", "1"},
+		{"suppress", "hq", "forced"},
+		{"suppress", "hq", "held_clear"},
+		{"input", "smoke", "0", t(W, 720)},
+		{"fire", "hq", "0"},
+		{"suppress", "hq", "forced"},
+		// Aux outputs.
+		{"output", "siren", "pulse", "0"},
+		{"arm-out", "siren", "hq", "3"},
+		{"output", "siren", "pulse", "0"},
+		{"output", "siren", "pulse", "10"},
+		{"output", "siren", "on", "0"},
+		{"output", "siren", "off", "0"},
+		{"output", "siren", "blink", "0"},
+		{"output", "horn", "on", "0"},
+	}
+	site := events.New(model)
+	for _, e := range script {
+		line := strings.Join(e, "\t")
+		got := site.Play(line)
+		if got == "bad event" {
+			log.Fatalf("event %q: bad event", line)
+		}
+		fmt.Fprintf(w, "event\t%s\t%s\n", line, got)
+		checks++
+	}
+
 	if err := w.Flush(); err != nil {
 		log.Fatal(err)
 	}
 	if err := f.Close(); err != nil {
 		log.Fatal(err)
 	}
-	log.Printf("wrote %s: %d cardholders, %d checks", *out, *n, checks)
+	log.Printf("wrote %s: %d cardholders, %d checks and %d events", *out, *n, checks-len(script), len(script))
 }

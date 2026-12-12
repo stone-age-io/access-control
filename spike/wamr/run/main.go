@@ -182,6 +182,9 @@ func (m *module) call(name string, args ...uint64) uint64 {
 	if err != nil {
 		log.Fatalf("%s: %v", name, err)
 	}
+	if len(res) == 0 { // an export that returns nothing
+		return 0
+	}
 	return res[0]
 }
 
@@ -220,7 +223,8 @@ func (m *module) puts(pass, suffix string) bool {
 	return counts[-1] == 0 && counts[-2] == 0
 }
 
-// checks runs every check line and compares the reason.
+// checks runs every check line and compares the reason, then plays the event
+// lines from a fresh start and compares each result.
 func (m *module) checks() bool {
 	var n, mismatched int
 	var spent time.Duration
@@ -248,6 +252,29 @@ func (m *module) checks() bool {
 		}
 	}
 	fmt.Printf("checks: %d (%d mismatched), %v each\n", n, mismatched, avg(spent, n))
+	return m.events() && mismatched == 0 && n > 0
+}
+
+// events plays every event line, in order, from a fresh start, and compares
+// each result. An event line is "event", the event's fields, then the result.
+func (m *module) events() bool {
+	var n, mismatched int
+	m.call("events_reset")
+	for _, line := range lines {
+		f := strings.Split(line, "\t")
+		if f[0] != "event" {
+			continue
+		}
+		event, want := strings.Join(f[1:len(f)-1], "\t"), f[len(f)-1]
+		m.write(event, "")
+		got, _ := m.mod.Memory().Read(m.bufPtr, uint32(m.call("event", uint64(len(event)))))
+		n++
+		if string(got) != want {
+			mismatched++
+			log.Printf("MISMATCH event %q: got %q, want %q", event, got, want)
+		}
+	}
+	fmt.Printf("events: %d (%d mismatched)\n", n, mismatched)
 	return mismatched == 0 && n > 0
 }
 

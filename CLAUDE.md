@@ -94,6 +94,12 @@ plugin-vue hashes a component's raw source, CRs included, into its scope id, and
 out with mixed endings, which git classes as binary and so never normalizes on commit. If an existing checkout
 predates that rule, re-check out `ui/` and `internal/webui/public` before building.
 
+A second CI job, **wasm-conformance**, builds `internal/core` with TinyGo (`spike/wamr/build-tinygo.ps1`, under
+pwsh) and fails if the WASM build and native Go give a different result for any line of the fixture
+(`spike/wamr/fixture`: taps, then door, command and aux events through `spike/wamr/events`). A new repo import
+in the core must be added to the build script's package list, or the job fails. Run it locally per
+`spike/wamr/README.md`.
+
 ## Release
 
 Tag-driven, ported from the platform: pushing `vX.Y.Z` runs `.github/workflows/release.yml`, which cuts both binaries

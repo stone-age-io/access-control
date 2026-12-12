@@ -100,3 +100,59 @@ jobs:
         run: |
           go build ./...
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o /dev/null ./cmd/access-controller
+
+  # The ESP32 board runs internal/core compiled by TinyGo to WASM; the Linux
+  # controller runs it compiled by Go. This job fails if the two ever give a
+  # different answer: native Go writes the fixture (a site's records, then
+  # taps and door, command and input events, each with native Go's result),
+  # and the runner plays it through the TinyGo build in wazero, memory capped
+  # at the board's 8 MB, across a resync, a compaction and a power cut.
+  # See docs/plan-esp32.md, Phase 3.
+  wasm-conformance:
+    runs-on: ubuntu-latest
+    env:
+      TINYGO_VERSION: 0.41.1
+      BINARYEN_VERSION: version_134.a
+    steps:
+      - uses: actions/checkout@v7
+
+      # TinyGo 0.41 supports Go up to 1.26 and go.mod says 1.27, so TinyGo
+      # gets its own Go. Asked from outside the repo, so the go.mod cannot
+      # switch it to 1.27.
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.26'
+          cache: false
+      - name: Remember Go 1.26 for TinyGo
+        run: echo "GO126_ROOT=$(cd "$RUNNER_TEMP" && GOTOOLCHAIN=local go env GOROOT)" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: |
+            go.sum
+            spike/wamr/run/go.sum
+
+      # Pinned, so a TinyGo or Binaryen release cannot change the build without
+      # a commit saying so. TinyGo runs wasm-opt on every wasm build.
+      - name: Install TinyGo and wasm-opt
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/tinygo.deb" \
+            "https://github.com/tinygo-org/tinygo/releases/download/v${TINYGO_VERSION}/tinygo_${TINYGO_VERSION}_amd64.deb"
+          sudo dpkg -i "$RUNNER_TEMP/tinygo.deb"
+          mkdir -p "$RUNNER_TEMP/binaryen"
+          curl -fsSL "https://github.com/WebAssembly/binaryen/releases/download/${BINARYEN_VERSION}/binaryen-${BINARYEN_VERSION}-x86_64-linux.tar.gz" \
+            | tar -xz -C "$RUNNER_TEMP/binaryen"
+          echo "WASM_OPT=$(find "$RUNNER_TEMP/binaryen" -type f -name wasm-opt | head -n1)" >> "$GITHUB_ENV"
+          tinygo version
+
+      - name: Build core.wasm with TinyGo
+        run: pwsh spike/wamr/build-tinygo.ps1 -GoRoot "$GO126_ROOT" -WasmOpt "$WASM_OPT"
+
+      - name: Write the fixture with native Go
+        run: go run ./spike/wamr/fixture -out spike/wamr/fixture.txt
+
+      - name: The TinyGo build agrees with native Go
+        working-directory: spike/wamr/run
+        run: go run . -wasm ../core.wasm -fixture ../fixture.txt -max-mb 8

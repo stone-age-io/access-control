@@ -1,4 +1,5 @@
-# Builds spike/wamr/core.wasm with TinyGo.
+# Builds spike/wamr/core.wasm with TinyGo. Runs on Windows, and on Linux under
+# pwsh, which is how CI's conformance job runs it.
 #
 # TinyGo 0.41 supports Go up to 1.26, and access-control's go.mod says 1.27.
 # So this copies the packages the module needs into a temp folder whose
@@ -8,36 +9,42 @@
 # Needs, besides TinyGo (winget install tinygo-org.tinygo):
 #   Go 1.26 next to your main Go:
 #     go install golang.org/dl/go1.26.12@latest; go1.26.12 download
-#   wasm-opt, from a Binaryen release unpacked to ~\sdk\binaryen:
+#   wasm-opt, from a Binaryen release unpacked to ~/sdk/binaryen:
 #     https://github.com/WebAssembly/binaryen/releases
 param(
-    [string]$GoRoot = "$HOME\sdk\go1.26.12",
-    [string]$WasmOpt = "$HOME\sdk\binaryen\bin\wasm-opt.exe"
+    [string]$GoRoot = (Join-Path $HOME "sdk/go1.26.12"),
+    [string]$WasmOpt = (Join-Path $HOME "sdk/binaryen/bin/wasm-opt$(if ($IsWindows) { '.exe' })")
 )
 
 $ErrorActionPreference = "Stop"
-$root = (Resolve-Path "$PSScriptRoot\..\..").Path
+$root = (Resolve-Path (Join-Path $PSScriptRoot "../..")).Path
 $tmp = Join-Path ([IO.Path]::GetTempPath()) "wamr-core-build"
+$out = Join-Path $PSScriptRoot "core.wasm"
+
+# Every package the module imports from this repo. A new import that is not
+# here fails the build, which is the cue to add it.
+$packages = "internal/core", "internal/policy", "internal/policykv", "internal/statuskv",
+    "spike/wamr/events", "spike/wamr/logstore", "spike/wamr/wasm"
 
 Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
-foreach ($dir in "internal\core", "internal\policy", "internal\policykv", "internal\statuskv", "spike\wamr\logstore", "spike\wamr\wasm") {
-    New-Item -ItemType Directory -Force (Split-Path "$tmp\$dir") | Out-Null
-    Copy-Item -Recurse "$root\$dir" "$tmp\$dir"
+foreach ($dir in $packages) {
+    New-Item -ItemType Directory -Force (Split-Path (Join-Path $tmp $dir)) | Out-Null
+    Copy-Item -Recurse (Join-Path $root $dir) (Join-Path $tmp $dir)
 }
-Set-Content "$tmp\go.mod" "module github.com/stone-age-io/access-control`n`ngo 1.26`n"
+Set-Content (Join-Path $tmp "go.mod") "module github.com/stone-age-io/access-control`n`ngo 1.26`n"
 
-$saved = $env:Path, $env:GOTOOLCHAIN, $env:WASMOPT
-$env:Path = "$GoRoot\bin;$env:Path"
+$saved = $env:PATH, $env:GOTOOLCHAIN, $env:WASMOPT
+$env:PATH = (Join-Path $GoRoot "bin") + [IO.Path]::PathSeparator + $env:PATH
 $env:GOTOOLCHAIN = "local"
 $env:WASMOPT = $WasmOpt
 Push-Location $tmp
 try {
     # -gc=precise: half the live heap of the default conservative collector, at
     # 2-3x the cost per put. Memory is what runs out on the board.
-    tinygo build -o "$PSScriptRoot\core.wasm" -target=wasm-unknown -no-debug -gc=precise ./spike/wamr/wasm
+    tinygo build -o $out -target=wasm-unknown -no-debug -gc=precise ./spike/wamr/wasm
     if ($LASTEXITCODE -ne 0) { throw "tinygo build failed" }
 } finally {
     Pop-Location
-    $env:Path, $env:GOTOOLCHAIN, $env:WASMOPT = $saved
+    $env:PATH, $env:GOTOOLCHAIN, $env:WASMOPT = $saved
 }
-"built $PSScriptRoot\core.wasm: $((Get-Item "$PSScriptRoot\core.wasm").Length / 1KB) KB"
+"built ${out}: $([int]((Get-Item $out).Length / 1KB)) KB"

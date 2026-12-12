@@ -35,6 +35,7 @@ import (
 	"unsafe"
 
 	"github.com/stone-age-io/access-control/internal/core"
+	"github.com/stone-age-io/access-control/spike/wamr/events"
 	"github.com/stone-age-io/access-control/spike/wamr/logstore"
 )
 
@@ -47,6 +48,7 @@ var (
 	model   *core.Model
 	records = &logRecords{}
 	log     *logstore.Store
+	site    *events.Site // door, override and point state for event lines
 )
 
 func main() {}
@@ -151,7 +153,7 @@ func open() int32 {
 	if err != nil {
 		return -1
 	}
-	log, model = l, m
+	log, model, site = l, m, events.New(m)
 	return int32(log.Len())
 }
 
@@ -251,6 +253,27 @@ func decide(credLen, portalLen uint32, unix int64) uint32 {
 	p, _ := model.Portal(portal)
 	d := model.Decide(p.Posture, cred, portal, time.Unix(unix, 0).UTC())
 	return uint32(copy(buf[:], d.Reason))
+}
+
+// eventsReset starts the event lines over: every door, override and point
+// fresh, as after a boot. The policy is kept.
+//
+//go:wasmexport events_reset
+func eventsReset() {
+	if model != nil {
+		site = events.New(model)
+	}
+}
+
+// event plays the event line in the buffer (see package events) and writes
+// its result to the start of the buffer. It returns the result's length.
+//
+//go:wasmexport event
+func event(n uint32) uint32 {
+	if site == nil || n > uint32(len(buf)) {
+		return 0
+	}
+	return uint32(copy(buf[:], site.Play(string(buf[:n]))))
 }
 
 // heapBytes runs a GC and returns the heap still in use, in bytes.

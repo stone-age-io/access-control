@@ -32,6 +32,8 @@ PC, and leaves the board's C as plain file calls.
 | `remove(keyLen)` | Delete one KV record. Returns 3 removed, -1 an unknown key, -2 the log write failed |
 | `decide(credLen, portalLen, unix)` | Decide a tap. Writes the reason into the buffer, returns its length |
 | `compact(force)` | Rewrite the log without its dead records, if enough is dead. Returns 1 done, 0 not needed, -1 failed. The host calls it when idle |
+| `event(len)` | Play one event line (see `events/`). Writes the result into the buffer, returns its length |
+| `events_reset()` | Start the event lines over: every door, override and point fresh |
 | `heap_bytes()`, `log_dead()` | For measuring |
 
 The host keeps two files: 0 is the log, 1 is where a compaction writes the new
@@ -52,12 +54,17 @@ log.
 | `../../internal/core/` | The pure core: `Model.Apply`, `Remove` and `Decide`, with tests | access-control |
 | `logstore/` | The append-only log and its index, with tests | access-control |
 | `wasm/` | The exports and imports; the log is the core's `Records` | access-control |
-| `fixture/` | Writes `fixture.txt`: the policy as `put` lines, then `check` lines | access-control |
+| `events/` | Plays an event line (tap, door contact, timer, command, aux point) against the core | access-control |
+| `fixture/` | Writes `fixture.txt`: the policy as `put` lines, then `check` and `event` lines | access-control |
 | `run/` | Runs the fixture through a `.wasm` in wazero, on a PC | its own (keeps wazero out of `go.mod`) |
 | `esp/` | Runs the fixture through `core.wasm` in WAMR, on the board | ESP-IDF 6.0 app |
 
-Every `check` line carries the reason native Go gave. So a pass means the WASM
-build and native Go agree on every tap: a small conformance test.
+Every `check` and `event` line carries the result native Go gave. So a pass
+means the WASM build and native Go agree on every tap, and on a script of door,
+command and aux events: a conformance test. CI runs it on every push (the
+`wasm-conformance` job in `.github/workflows/ci.yml`), so the core cannot drift
+between the two compilers. The board app (`esp/`) plays `put` and `check` lines
+only, for now.
 The tests of `internal/policy` and `internal/core` pin the reasons by hand, so
 native Go is right too.
 
