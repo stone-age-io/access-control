@@ -88,6 +88,13 @@ The spike's ESP-IDF app builds (3.7 MB image) but has **not run on a board**.
   behaviour (maglocks locked, every tap denied).
 - **A trap is fail secure.** If the module traps (out of memory, a bug), the
   shell denies taps, keeps locks at their idle level, and restarts the module.
+- **Timezones come from the embedded tz database.** `internal/core` imports
+  `time/tzdata`, so a location's IANA name resolves on the board, which has no
+  zoneinfo, and on a Windows install without Go. The wire format is unchanged.
+  The cost is about 400 KB of module, and under wazero puts and taps run about
+  2.4 times slower (see the spike README); the board run will say whether that
+  matters. A POSIX TZ string per location was the alternative: it needs a
+  hand-written parser in the core and a tz database in accessd anyway.
 - **The F8 is the reference board.** Removable 16 A relays and a 12/24 V supply.
 
 ## Decisions still open
@@ -95,7 +102,6 @@ The spike's ESP-IDF app builds (3.7 MB image) but has **not run on a board**.
 | Decision | Needed before | Options |
 |---|---|---|
 | **The clock at boot with no network.** The cache age limit and every schedule need wall time. The ESP32 loses the time when it loses power. Check whether the F8 or B8 has a battery-backed RTC. | Phase 4 | An RTC on the board, or an add-on; or a rule: boot offline with no time means maglocks locked, every tap denied, until SNTP answers. |
-| **Timezones.** The module has no tz database, so everything is UTC now. | Phase 4 | Embed `time/tzdata` (about 450 KB), or have accessd put a POSIX TZ string in each `location.*` record. |
 | **OSDP on the board.** On Linux it is Go (`internal/drivers/osdp`). | Phase 4 | The protocol state machine in the core and only the UART in the shell; or libosdp (C) in the shell. |
 | **What parity includes.** Some Linux features have no direct board version. | Phase 4 | The status page, Prometheus metrics, service discovery and the health endpoint: keep, shrink, or drop each. |
 | **How `core.wasm` is updated.** | Phase 5 | Inside the firmware image; or as its own file, updated without new firmware. |

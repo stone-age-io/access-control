@@ -23,6 +23,7 @@ import (
 	"encoding/json"
 	"strings"
 	"time"
+	_ "time/tzdata" // built-in tz database: a Windows install has none, so the simulator would read every schedule as UTC
 
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/stone-age-io/access-control/internal/policy"

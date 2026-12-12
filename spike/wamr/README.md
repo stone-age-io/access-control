@@ -117,6 +117,13 @@ record each, 40,010 records with the policy graph):
   the same, and a decide takes 42–44 µs where the trimmed copy took 34. Each
   tap now builds the two small maps `policy.Decide` reads, because the
   controller reads a `Model` from many goroutines and must not share them.
+- **Timezones:** `internal/core` embeds the tz database (`time/tzdata`), so a
+  location keeps its IANA timezone on the board; the fixture has a New York
+  location and a summer check to prove it. Without it, 196 checks disagreed
+  (staff let in at 05:00 New York time). With it, the module is 705 KB, and
+  puts and decides run about 2.4 times slower under wazero, measured back to
+  back, probably the collector scanning the bigger module. Measure it on the
+  board before doing anything about it.
 - **Flash:** 70 bytes per record, so the 20,000 cardholders take 2.7 MB of the
   11 MB partition. The partition holds about 150,000 records, more than the
   index allows.
@@ -217,10 +224,6 @@ cd spike/wamr/run; go run . -wasm ../core-go.wasm -fixture ../fixture.txt; cd ..
 - **Records deleted while the board was offline.** A full re-sync should end by
   removing every key it did not deliver. The log can do that; the spike does
   not.
-- **Timezones.** The fixture's site is UTC. Neither WASM build has a tz database,
-  so `time.LoadLocation` falls back to UTC, as the controller does. Whether to
-  embed `time/tzdata` (about 450 KB) or have accessd mirror a POSIX TZ string
-  is a later question.
 - **Posture overrides, door state, effects.** The spike measures the two hot
   paths, a full sync and a tap. The rest of the core is more of the same shape.
 - **AOT.** WAMR can compile the module for Xtensa ahead of time with `wamrc`.

@@ -57,6 +57,8 @@ func main() {
 	}
 
 	put("location.hq", policykv.Location{Code: "hq", Name: "HQ", Timezone: "UTC", FAISuppress: true})
+	// New York, so a build that gets timezones wrong gives different answers.
+	put("location.east", policykv.Location{Code: "east", Name: "East", Timezone: "America/New_York"})
 	put("sched.weekday", policykv.Schedule{Code: "weekday", ObserveHolidays: true,
 		Windows: []policykv.Window{{Days: []int{1, 2, 3, 4, 5}, Start: "08:00", End: "18:00"}}})
 	put("sched.always", policykv.Schedule{Code: "always",
@@ -66,12 +68,13 @@ func main() {
 		{Code: "lab", Type: "door", Location: "hq", Posture: "secure", PulseSeconds: 5},
 		{Code: "vault", Type: "door", Location: "hq", Posture: "lockdown", PulseSeconds: 5},
 		// Unlocked in weekday hours, REX pulses the strike, in an armed area.
+		{Code: "annex", Type: "door", Location: "east", Posture: "secure", PulseSeconds: 5},
 		{Code: "side", Type: "door", Location: "hq", Posture: "secure", PulseSeconds: 4,
 			AutoPosture: "unlocked", AutoSchedule: "weekday", RexUnlock: true, Area: "office"},
 	} {
 		put("portal."+p.Code, p)
 	}
-	put("group.staff", policykv.AccessGroup{Code: "staff", Portals: []string{"front"}, Schedule: "weekday"})
+	put("group.staff", policykv.AccessGroup{Code: "staff", Portals: []string{"front", "annex"}, Schedule: "weekday"})
 	put("group.admin", policykv.AccessGroup{Code: "admin", Portals: []string{"front", "lab", "vault", "side"}, Schedule: "always"})
 	put("role.staff", policykv.Role{Code: "staff", Groups: []string{"staff"}})
 	put("role.admin", policykv.Role{Code: "admin", Groups: []string{"admin"}})
@@ -105,6 +108,8 @@ func main() {
 
 	weekday := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)   // Wednesday
 	saturday := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC) // Saturday
+	// 08:30 in New York in summer (EDT), 07:30 if a build forgets daylight time.
+	summer := time.Date(2026, 7, 8, 12, 30, 0, 0, time.UTC) // Wednesday
 	creds := []string{"nope"}
 	for i := 0; i < *n; i++ {
 		// Two in every hundred cardholders, plus the ones the switch above made special.
@@ -114,8 +119,8 @@ func main() {
 	}
 	checks := 0
 	for _, c := range creds {
-		for _, portal := range []string{"front", "lab", "vault", "ghost"} {
-			for _, at := range []time.Time{weekday, saturday} {
+		for _, portal := range []string{"front", "lab", "vault", "annex", "ghost"} {
+			for _, at := range []time.Time{weekday, saturday, summer} {
 				p, _ := model.Portal(portal)
 				d := model.Decide(p.Posture, c, portal, at.UTC())
 				fmt.Fprintf(w, "check\t%s\t%s\t%d\t%s\n", c, portal, at.Unix(), d.Reason)
