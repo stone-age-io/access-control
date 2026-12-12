@@ -63,8 +63,8 @@ Every `check` and `event` line carries the result native Go gave. So a pass
 means the WASM build and native Go agree on every tap, and on a script of door,
 command and aux events: a conformance test. CI runs it on every push (the
 `wasm-conformance` job in `.github/workflows/ci.yml`), so the core cannot drift
-between the two compilers. The board app (`esp/`) plays `put` and `check` lines
-only, for now.
+between the two compilers. The board app (`esp/`) plays all three kinds, so
+the first flash checks doors, commands and aux points on the chip too.
 The tests of `internal/policy` and `internal/core` pin the reasons by hand, so
 native Go is right too.
 
@@ -213,9 +213,9 @@ cd spike/wamr/run; go run . -wasm ../core-go.wasm -fixture ../fixture.txt; cd ..
 
 ## Board results
 
-| Board | Cardholders | Sync, per put | Resync, per put | Per decide (worst) | Compact | Boot | Linear memory | Result |
-|---|---|---|---|---|---|---|---|---|
-| | | | | | | | | |
+| Board | Cardholders | Sync, per put | Resync, per put | Per decide (worst) | Per event (worst) | Compact | Boot | Linear memory | Result |
+|---|---|---|---|---|---|---|---|---|---|
+| | | | | | | | | | |
 
 ## Left out on purpose
 

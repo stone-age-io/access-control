@@ -6,7 +6,8 @@
 //   2. every "put" line of fixture.txt (a full sync);
 //   3. every "put" again, as a reconnect re-delivers every key: the log
 //      should find every record unchanged and grow by nothing;
-//   4. every "check" line, comparing the reason;
+//   4. every "check" line, comparing the reason, then every "event" line
+//      from a fresh start (doors, commands, aux points), comparing the result;
 //   5. every "put" again with a space added: the same meaning in different
 //      bytes, so every record is rewritten and the old copies are dead;
 //   6. a compaction, which drops them; then every check;
@@ -226,7 +227,7 @@ static NativeSymbol natives[] = {
 static wasm_module_t mod;
 static wasm_module_inst_t inst;
 static wasm_exec_env_t env;
-static wasm_function_inst_t fn_apply, fn_decide, fn_heap_bytes, fn_log_dead, fn_compact;
+static wasm_function_inst_t fn_apply, fn_decide, fn_heap_bytes, fn_log_dead, fn_compact, fn_event, fn_events_reset;
 static uint32_t buf_app; // the shared buffer, as an address in linear memory
 static uint32_t buf_size;
 
@@ -332,7 +333,10 @@ static bool boot(const char *name)
     fn_heap_bytes = wasm_runtime_lookup_function(inst, "heap_bytes");
     fn_log_dead = wasm_runtime_lookup_function(inst, "log_dead");
     fn_compact = wasm_runtime_lookup_function(inst, "compact");
-    if (!fn_buf_ptr || !fn_buf_size || !fn_open || !fn_apply || !fn_decide || !fn_heap_bytes || !fn_log_dead || !fn_compact) {
+    fn_event = wasm_runtime_lookup_function(inst, "event");
+    fn_events_reset = wasm_runtime_lookup_function(inst, "events_reset");
+    if (!fn_buf_ptr || !fn_buf_size || !fn_open || !fn_apply || !fn_decide || !fn_heap_bytes || !fn_log_dead || !fn_compact
+        || !fn_event || !fn_events_reset) {
         ESP_LOGE(TAG, "the module is missing an export");
         return false;
     }
@@ -463,7 +467,68 @@ static bool put_pass(const char *pass, bool add_space)
     return refused == 0 && failed == 0;
 }
 
-// check_pass runs every check line and compares the reason.
+// event_pass plays every event line, in order, from a fresh start, and
+// compares each result. An event line is "event", the event's fields, then
+// the result native Go gave: the event is everything up to the last tab.
+static bool event_pass(void)
+{
+    const char *p = (const char *)fixture_start;
+    const char *end = (const char *)fixture_end;
+    int n = 0, mismatched = 0;
+    int64_t us = 0, worst = 0;
+    uint32_t argv[1] = {0};
+
+    if (!call(fn_events_reset, 0, argv)) {
+        return false;
+    }
+    while (p < end) {
+        const char *eol;
+        const char *q = next_line(&p, &eol);
+        size_t kind_len;
+        const char *kind = field(&q, eol, &kind_len);
+        if (kind_len != 5 || memcmp(kind, "event", 5) != 0) {
+            continue;
+        }
+        const char *last = eol;
+        while (last > q && last[-1] != '\t') {
+            last--;
+        }
+        if (last == q) {
+            ESP_LOGE(TAG, "event line with no result: %.*s", (int)(eol - kind), kind);
+            return false;
+        }
+        const char *event = q, *want = last;
+        size_t elen = (last - 1) - q, wlen = eol - last;
+
+        if (!copy_in(event, elen, "", 0)) {
+            return false;
+        }
+        argv[0] = elen;
+        int64_t t = esp_timer_get_time();
+        if (!call(fn_event, 1, argv)) {
+            return false;
+        }
+        int64_t d = esp_timer_get_time() - t;
+        us += d;
+        if (d > worst) {
+            worst = d;
+        }
+        uint32_t got = argv[0];
+        if (got != wlen || memcmp(buf(), want, got) != 0) {
+            mismatched++;
+            ESP_LOGE(TAG, "MISMATCH event %.*s: got %.*s, want %.*s", (int)elen, event, (int)got,
+                     (const char *)buf(), (int)wlen, want);
+        }
+        yield_sometimes(++n);
+    }
+
+    ESP_LOGI(TAG, "events: %d (%d mismatched), %lld us each, worst %lld us", n, mismatched,
+             n ? us / n : 0, worst);
+    return mismatched == 0 && n > 0;
+}
+
+// check_pass runs every check line and compares the reason, then plays the
+// event lines.
 static bool check_pass(void)
 {
     const char *p = (const char *)fixture_start;
@@ -514,7 +579,7 @@ static bool check_pass(void)
 
     ESP_LOGI(TAG, "checks: %d (%d mismatched), %lld us each, worst %lld us", n, mismatched,
              n ? us / n : 0, worst);
-    return mismatched == 0 && n > 0;
+    return event_pass() && mismatched == 0 && n > 0;
 }
 
 // compact has the module compact the log, if it judges it worth it.
