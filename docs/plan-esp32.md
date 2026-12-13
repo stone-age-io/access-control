@@ -257,9 +257,24 @@ events, or effects into hardware or network:
 - **A model profile** for the F8 (and B8) in [hardware.md](hardware.md).
 
 Gaps the spike left, to close here: deleting graph records (portals, groups,
-and so on), and checking that `ACC_POLICY` keeps delete markers long enough for
-a box that was offline to see them on reconnect, which the Linux controller
-relies on too.
+and so on), and a KV watch on the board that replays the bucket on reconnect.
+
+`ACC_POLICY` keeps delete markers for good, so a box that was offline still
+sees a delete (checked against a real server). The bucket has history 1 and no
+TTL, so a delete marker is the key's last message and stays until someone
+purges it. Nothing in accessd purges, and accessd's `CreateOrUpdate` at start
+puts back the no-TTL config. A `WatchAll` (deletes not ignored) replays the
+marker before its sync point, and the PolicyStore removes the key. Rule: never
+give `ACC_POLICY` a max age or marker TTL, and never `PurgeDeletes` it, or a box
+offline across the purge keeps a revoked card.
+
+The board needs the same replay. nats-esp32's `kv_watch` today is a plain
+subscription to `$KV.ACC_POLICY.>`: it sees new writes only, so a delete made
+while the board was offline never reaches it. The board needs a watch like
+`WatchAll`: an ordered consumer on `KV_ACC_POLICY` delivering the last message
+per subject with headers (the `KV-Operation` of DEL or PURGE), a sync point
+when nothing is pending, and a restart from the last sequence on a gap or a
+reconnect. The board's NATS role then needs that consumer's create subject.
 
 Done when: every row of [What works with NATS down](controller.md#36-what-works-with-nats-down)
 behaves as on Linux, except what the parity decision leaves out.
