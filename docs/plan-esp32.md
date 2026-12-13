@@ -257,7 +257,7 @@ events, or effects into hardware or network:
 - **A model profile** for the F8 (and B8) in [hardware.md](hardware.md).
 
 Gaps the spike left, to close here: deleting graph records (portals, groups,
-and so on), and a KV watch on the board that replays the bucket on reconnect.
+and so on), and the board's policy watch on `kv_mirror()` (below).
 
 `ACC_POLICY` keeps delete markers for good, so a box that was offline still
 sees a delete (checked against a real server). The bucket has history 1 and no
@@ -268,13 +268,15 @@ marker before its sync point, and the PolicyStore removes the key. Rule: never
 give `ACC_POLICY` a max age or marker TTL, and never `PurgeDeletes` it, or a box
 offline across the purge keeps a revoked card.
 
-The board needs the same replay. nats-esp32's `kv_watch` today is a plain
-subscription to `$KV.ACC_POLICY.>`: it sees new writes only, so a delete made
-while the board was offline never reaches it. The board needs a watch like
-`WatchAll`: an ordered consumer on `KV_ACC_POLICY` delivering the last message
-per subject with headers (the `KV-Operation` of DEL or PURGE), a sync point
-when nothing is pending, and a restart from the last sequence on a gap or a
-reconnect. The board's NATS role then needs that consumer's create subject.
+The board gets the same replay from nats-esp32's `kv_mirror()`: `kv_watch` is
+a plain subscription that never sees a delete made while the board was
+offline, while a mirror is an ordered consumer on `KV_ACC_POLICY` that
+replays every key's last entry, delete markers included, says when it has
+caught up (`on_synced`, the cache's freshness stamp), and carries on from its
+last revision after a reconnect or a gap. The board can keep the last
+revision in its store and start after it on boot, getting only the changes
+since. Its NATS role needs `$JS.API.CONSUMER.CREATE.KV_ACC_POLICY.>` and
+`$JS.FC.>`.
 
 Done when: every row of [What works with NATS down](controller.md#36-what-works-with-nats-down)
 behaves as on Linux, except what the parity decision leaves out.
