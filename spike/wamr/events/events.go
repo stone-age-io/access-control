@@ -1,7 +1,8 @@
 // Package events plays a fixture's event lines against internal/core: taps,
-// door contacts, timers, commands and aux points, the calls the controller's
-// runtime makes. The fixture (native Go) and the WASM build both call Play, so
-// a result that differs is the core compiled two ways giving two answers.
+// door contacts, timers, commands, aux points and an OSDP reader's bytes, the
+// calls the controller's runtime and its OSDP bus make. The fixture (native Go)
+// and the WASM build both call Play, so a result that differs is the core
+// compiled two ways giving two answers.
 //
 // It does what the runtime does with each result, and no more: a command that
 // is granted opens the door's window (Granted), as the runtime does once the
@@ -27,14 +28,20 @@
 //	output   <output> on|off|pulse <seconds>
 //	fire     <location> 0|1
 //	suppress <location> <alarm>
+//	osdp-arm <address>                         arm a reader on the OSDP bus
+//	osdp     <unix ms> <hex bytes received, or ->
+//	osdp-fail <unix ms>                        the bus could not be written or read
 package events
 
 import (
+	"encoding/hex"
+	"errors"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/stone-age-io/access-control/internal/core"
+	"github.com/stone-age-io/access-control/internal/core/osdp"
 )
 
 // Site is the core's state for one run of events.
@@ -42,11 +49,12 @@ type Site struct {
 	m *core.Model
 	p *core.Portals
 	a *core.Aux
+	o *osdp.Panel
 }
 
-// New returns a site over m with every door, override and point fresh.
+// New returns a site over m with every door, override, point and reader fresh.
 func New(m *core.Model) *Site {
-	return &Site{m: m, p: core.NewPortals(), a: core.NewAux()}
+	return &Site{m: m, p: core.NewPortals(), a: core.NewAux(), o: osdp.NewPanel()}
 }
 
 // Play runs one event and returns its result as text. A line it cannot read
@@ -122,8 +130,45 @@ func (s *Site) Play(event string) string {
 		return "ok"
 	case "suppress":
 		return btoa(s.a.Suppressed(s.m, arg(1), arg(2)))
+	case "osdp-arm":
+		return btoa(s.o.Arm(byte(num(1))))
+	case "osdp":
+		ms, _ := strconv.ParseInt(arg(1), 10, 64)
+		var data []byte
+		if arg(2) != "-" {
+			var err error
+			if data, err = hex.DecodeString(arg(2)); err != nil {
+				return "bad event"
+			}
+		}
+		return bus(s.o.Step(time.UnixMilli(ms).UTC(), data))
+	case "osdp-fail":
+		ms, _ := strconv.ParseInt(arg(1), 10, 64)
+		return bus(s.o.Fail(time.UnixMilli(ms).UTC(), errBus))
 	}
 	return "bad event"
+}
+
+// errBus stands for whatever I/O error the shell met.
+var errBus = errors.New("bus I/O failed")
+
+// bus writes an OSDP step's output: the frame sent (hex), when to wake (unix
+// ms, or 0), the cards read (address:credential), and the notes' messages.
+func bus(out osdp.Output) string {
+	wake := int64(0)
+	if !out.Wake.IsZero() {
+		wake = out.Wake.UnixMilli()
+	}
+	cards := make([]string, len(out.Cards))
+	for i, c := range out.Cards {
+		cards[i] = itoa(int(c.Addr)) + ":" + c.Credential + ":" + itoa(c.BitCount)
+	}
+	notes := make([]string, len(out.Notes))
+	for i, n := range out.Notes {
+		notes[i] = n.Msg
+	}
+	return join(hex.EncodeToString(out.Send), strconv.FormatInt(wake, 10),
+		strings.Join(cards, ","), strings.Join(notes, ";"))
 }
 
 func door(r core.DoorResult) string {

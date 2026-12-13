@@ -34,9 +34,11 @@ Under `both` a portal opts into OSDP per-portal via its `reader_address` (`>= 0`
 `-1` = NATS-only); the `internal/controller` `multiReader` composes the two readers behind one `Reader` interface,
 dispatching `Arm` by address and fanning both tap streams into one. Each `evt.tap` carries a `source` (`nats`/`osdp`,
 or `command`/`badge` for a commanded grant) so a physical read is distinguishable from a NATS-published tap in the
-audit trail. The OSDP reader is the controller acting as ACU/CP: `internal/drivers/osdp` is a no-cgo CP
-engine (per-PD `INIT→CAPDET→ONLINE→OFFLINE` state machine round-robined over one bus, mirroring libosdp's design)
-built on the clear-text packet codec in `internal/drivers/osdp/wire`; OSDP Secure Channel is a deliberate v1
+audit trail. The OSDP reader is the controller acting as ACU/CP: `internal/core/osdp` is a pure (no I/O, no clock) CP
+machine (per-PD `INIT→CAPDET→ONLINE→OFFLINE` state machine round-robined over one bus, mirroring libosdp's design;
+`Panel.Step(now, bytes)` says what to send and when to wake), shared with the ESP32 build, driven on Linux by the
+goroutine and serial port in `internal/drivers/osdp`, and
+built on the clear-text packet codec in `internal/core/osdp/wire`; OSDP Secure Channel is a deliberate v1
 omission (fast-follow). The reader plugs in behind `drivers.ReaderDriver` (a card read becomes a `Tap`), so
 `policy.Decide`, the lock-pulse path, and the door state machine are untouched. The **lock and door inputs have
 real drivers**: `internal/drivers` holds the interfaces + mocks; the two real backends sit behind a per-model

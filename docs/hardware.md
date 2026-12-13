@@ -300,7 +300,8 @@ Server-Mini).
 - Two portals claiming one address, or a portal with `reader_address: -1`,
   fail to arm under this mode, so that portal is not driven at all.
 - A card from an address no portal claims is dropped.
-- The engine is pure Go, no cgo (`internal/drivers/osdp`), and mirrors
+- The engine is pure Go, no cgo: the protocol machine is `internal/core/osdp`
+  (shared with the ESP32 build), the serial loop `internal/drivers/osdp`. It mirrors
   libosdp's CP design. A reader goes offline after 8 retries (the ninth
   consecutive failed exchange) and is re-initialized 10 s later.
 

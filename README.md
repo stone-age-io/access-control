@@ -300,13 +300,16 @@ ui/                     Vue 3 + Vite console source
 
 # access-controller only
 cmd/access-controller/  edge: policy watch, local decisions, drivers, door monitoring, heartbeat
+internal/core/          the pure controller core (no I/O, no clock): policy model, doors, aux and fire,
+                        reconcilers; the Linux controller runs it, and the ESP32 build runs it as WASM
+internal/core/osdp/     the OSDP CP protocol machine + wire codec (pure; shared with the ESP32 build)
 internal/controller/    PolicyStore (KV watch → maps) + offline cache, tap loop, door state machine,
                         portal/aux/area managers, commands, heartbeat, status shadow
 internal/diag/          the optional read-only /status page (+ /status.json)
 internal/drivers/       ReaderDriver / LockDriver / DoorInput interfaces + mocks
 internal/drivers/gpio/  native GPIO lock + input backend (go-gpiocdev, no cgo; Linux only)
 internal/drivers/i2c/   MCP23017 lock + input backend over I2C (periph.io, no cgo; polled inputs)
-internal/drivers/osdp/  OSDP reader: RS485 CP engine + wire codec (pure Go, no cgo)
+internal/drivers/osdp/  OSDP reader: the RS485 serial loop around internal/core/osdp (no cgo)
 
 # shared by both
 config/                 one config schema for both binaries (Viper, SA_ env overrides)

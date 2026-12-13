@@ -7,7 +7,7 @@
 //   3. every "put" again, as a reconnect re-delivers every key: the log
 //      should find every record unchanged and grow by nothing;
 //   4. every "check" line, comparing the reason, then every "event" line
-//      from a fresh start (doors, commands, aux points), comparing the result;
+//      from a fresh start (doors, commands, aux points, OSDP), comparing the result;
 //   5. every "put" again with a space added: the same meaning in different
 //      bytes, so every record is rewritten and the old copies are dead;
 //   6. a compaction, which drops them; then every check;

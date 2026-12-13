@@ -109,10 +109,17 @@ The spike's ESP-IDF app builds (3.7 MB image) but has **not run on a board**.
   credential string policy matches on (`hex` of the raw data today), so a
   difference between the two would deny a valid card on one platform.
   Secure Channel, when it comes (Phase 5), is written once, in Go: TinyGo has
-  `crypto/aes`, and at 9600 baud speed is not the limit. The split can be done
-  before the board arrives, with the engine's tests as the guard and no
-  behaviour change, and the conformance fixture can then play OSDP byte
-  streams like any other event.
+  `crypto/aes`, and at 9600 baud speed is not the limit.
+  **Done:** the machine is `internal/core/osdp.Panel` (with the codec,
+  `internal/core/osdp/wire`): `Step(now, bytes)` returns the frame to send,
+  when to wake, the card reads and the notes to log; `Fail(now, err)` ends an
+  exchange the shell could not send or read. `internal/drivers/osdp.Bus` is
+  now the Linux shell around it, with the same API, and the engine's
+  end-to-end tests pass through it unchanged. The conformance fixture plays a
+  reader's bytes through it (online, polls, a card, a timeout, an I/O error,
+  echo and foreign traffic, a sequence NAK), and the TinyGo build agrees.
+  On the board, the shell calls `Step` when UART bytes arrive and when the
+  timer set to `Wake` fires.
 - **The F8 is the reference board.** Removable 16 A relays and a 12/24 V supply.
 
 ## Decisions still open

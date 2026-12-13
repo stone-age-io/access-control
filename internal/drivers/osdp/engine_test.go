@@ -8,18 +8,23 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stone-age-io/access-control/internal/drivers/osdp/wire"
+	core "github.com/stone-age-io/access-control/internal/core/osdp"
+	"github.com/stone-age-io/access-control/internal/core/osdp/wire"
 	"github.com/stone-age-io/access-control/internal/logger"
 )
 
-// TestMain shrinks the engine's timing tunables so the state-machine tests run in
-// milliseconds rather than seconds. Tests in this package never run in parallel,
-// so mutating these package vars here is safe.
+// testTiming shrinks the machine's timing so the state-machine tests run in
+// milliseconds rather than seconds.
+var testTiming = core.Timing{
+	Response:   60 * time.Millisecond,
+	Poll:       2 * time.Millisecond,
+	MaxRetries: 2,
+	Offline:    40 * time.Millisecond,
+}
+
+// TestMain shrinks the loop's nap too. Tests in this package never run in
+// parallel, so mutating the package var here is safe.
 func TestMain(m *testing.M) {
-	respTimeout = 60 * time.Millisecond
-	pollInterval = 2 * time.Millisecond
-	maxRetries = 2
-	offlineWait = 40 * time.Millisecond
 	idleNap = time.Millisecond
 	os.Exit(m.Run())
 }
@@ -144,6 +149,7 @@ func waitFor(t *testing.T, d time.Duration, cond func() bool) {
 func newTestBus(t *testing.T, f *fakePD) *Bus {
 	t.Helper()
 	b := NewBus(f, logger.NewBootstrapLogger())
+	b.panel.Timing = testTiming
 	b.Arm(f.addr)
 	b.Start(context.Background())
 	t.Cleanup(b.Stop)

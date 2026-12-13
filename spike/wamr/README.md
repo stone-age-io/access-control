@@ -54,7 +54,7 @@ log.
 | `../../internal/core/` | The pure core: `Model.Apply`, `Remove` and `Decide`, with tests | access-control |
 | `logstore/` | The append-only log and its index, with tests | access-control |
 | `wasm/` | The exports and imports; the log is the core's `Records` | access-control |
-| `events/` | Plays an event line (tap, door contact, timer, command, aux point) against the core | access-control |
+| `events/` | Plays an event line (tap, door contact, timer, command, aux point, OSDP bytes) against the core | access-control |
 | `fixture/` | Writes `fixture.txt`: the policy as `put` lines, then `check` and `event` lines | access-control |
 | `run/` | Runs the fixture through a `.wasm` in wazero, on a PC | its own (keeps wazero out of `go.mod`) |
 | `esp/` | Runs the fixture through `core.wasm` in WAMR, on the board | ESP-IDF 6.0 app |

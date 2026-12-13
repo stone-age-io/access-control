@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"sync"
 
+	"github.com/stone-age-io/access-control/internal/core/osdp/wire"
 	"github.com/stone-age-io/access-control/internal/drivers"
 	"github.com/stone-age-io/access-control/internal/drivers/osdp"
-	"github.com/stone-age-io/access-control/internal/drivers/osdp/wire"
 	"github.com/stone-age-io/access-control/internal/logger"
 	"github.com/stone-age-io/access-control/internal/metrics"
 )

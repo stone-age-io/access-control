@@ -587,7 +587,7 @@ Linux edge hardware). Under `gpio` the `controller.model` profile selects the
 transport: the native GPIO char device or an MCP23017 I2C expander.
 
 An OSDP card read becomes a credential string as the **lowercase hex of the raw
-card bytes** (`internal/drivers/osdp/wire`). This is lossless and
+card bytes** (`internal/core/osdp/wire`). This is lossless and
 format-agnostic, so enrollment matches what the bench observes. Decimal and
 Wiegand decoding depend on the reader's bit order and wait until confirmed
 against physical hardware. See [Hardware & Readers](hardware.md).

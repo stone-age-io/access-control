@@ -1,6 +1,7 @@
 // Command fixture writes the conformance test data: a site's policy as KV
 // records, then taps to check, then a script of events (taps, door contacts,
-// timers, commands, aux points), each with the result native Go gives.
+// timers, commands, aux points, an OSDP reader's bytes), each with the result
+// native Go gives.
 //
 // A WASM build passes when it gives the same result for every line. The
 // expected results come from running the same core natively, so the file is a
@@ -19,6 +20,7 @@ package main
 
 import (
 	"bufio"
+	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -29,6 +31,7 @@ import (
 	"time"
 
 	"github.com/stone-age-io/access-control/internal/core"
+	"github.com/stone-age-io/access-control/internal/core/osdp/wire"
 	"github.com/stone-age-io/access-control/internal/policykv"
 	"github.com/stone-age-io/access-control/spike/wamr/events"
 )
@@ -211,6 +214,7 @@ func main() {
 		{"output", "siren", "blink", "0"},
 		{"output", "horn", "on", "0"},
 	}
+	script = append(script, osdpScript(W*1000)...)
 	site := events.New(model)
 	for _, e := range script {
 		line := strings.Join(e, "\t")
@@ -229,4 +233,36 @@ func main() {
 		log.Fatal(err)
 	}
 	log.Printf("wrote %s: %d cardholders, %d checks and %d events", *out, *n, checks-len(script), len(script))
+}
+
+// osdpScript is a reader on the OSDP bus, as bytes: it comes online, polls,
+// presents a card, misses a reply, meets an I/O error, is drowned in its own
+// echo and a neighbour's traffic, and NAKs a sequence number, which restarts
+// the link. ms is the time it starts, in unix milliseconds. The replies are
+// what a reader at address 5 would send to the panel's commands.
+func osdpScript(ms int64) [][]string {
+	at := func(d int64) string { return strconv.FormatInt(ms+d, 10) }
+	reply := func(seq byte, code wire.Code, data []byte) string {
+		return hex.EncodeToString(wire.BuildReply(5, seq, code, data))
+	}
+	card := []byte{0x00, wire.CardFmtRawWiegand, 26, 0x00, 0xDE, 0xAD, 0xBE, 0x01}
+	echo := hex.EncodeToString(wire.BuildCommand(5, 2, wire.CmdPoll, nil)) // our own poll, heard back
+	neighbour := hex.EncodeToString(wire.BuildReply(7, 2, wire.ReplyACK, nil))
+	return [][]string{
+		{"osdp", at(0), "-"}, // nothing armed: nothing to do
+		{"osdp-arm", "5"},    //
+		{"osdp", at(0), "-"}, // CMD_ID, seq 0
+		{"osdp", at(5), reply(0, wire.ReplyPDID, make([]byte, 12))},        // CMD_CAP, seq 1
+		{"osdp", at(10), reply(1, wire.ReplyPDCAP, nil)},                   // ONLINE: CMD_POLL, seq 2
+		{"osdp", at(12), echo + neighbour},                                 // not its reply: still waiting
+		{"osdp", at(15), reply(2, wire.ReplyACK, nil)},                     // the next poll is not due yet
+		{"osdp", at(60), "-"},                                              // CMD_POLL, seq 3
+		{"osdp", at(65), reply(3, wire.ReplyRAW, card)},                    // a card
+		{"osdp", at(110), "-"},                                             // CMD_POLL, seq 1
+		{"osdp", at(400), "-"},                                             // no reply in time: failed, polled again
+		{"osdp-fail", at(401)},                                             // the bus failed: failed again
+		{"osdp", at(402), "-"},                                             // the retry waits for the poll spacing
+		{"osdp", at(450), "-"},                                             // CMD_POLL, seq 1 again
+		{"osdp", at(455), reply(1, wire.ReplyNAK, []byte{wire.NAKSeqNum})}, // back to INIT: CMD_ID, seq 0
+	}
 }
