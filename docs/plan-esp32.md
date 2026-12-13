@@ -95,6 +95,24 @@ The spike's ESP-IDF app builds (3.7 MB image) but has **not run on a board**.
   2.4 times slower (see the spike README); the board run will say whether that
   matters. A POSIX TZ string per location was the alternative: it needs a
   hand-written parser in the core and a tz database in accessd anyway.
+- **OSDP is Go, in the core; the shell owns only the UART.** The Linux driver
+  is two parts: `osdp/wire`, the packet codec (pure already), and `osdp`'s
+  engine, the per-reader state machine (INIT, CAPDET, ONLINE, OFFLINE, with
+  libosdp's sequence, retry and offline rules) written as a goroutine that
+  blocks on the serial port and reads the clock. The engine gets the Phase 2
+  treatment: a pure machine that is told the time and the bytes that arrived,
+  and answers with the frame to send, when to call it again, the card reads,
+  and the state changes to log. On Linux the goroutine stays, as the shell
+  around it; on the board the shell is a UART event and a timer. libosdp in
+  the C shell was the alternative, and it was rejected: it would mean two
+  OSDP implementations to keep in step, and the card's bytes become the
+  credential string policy matches on (`hex` of the raw data today), so a
+  difference between the two would deny a valid card on one platform.
+  Secure Channel, when it comes (Phase 5), is written once, in Go: TinyGo has
+  `crypto/aes`, and at 9600 baud speed is not the limit. The split can be done
+  before the board arrives, with the engine's tests as the guard and no
+  behaviour change, and the conformance fixture can then play OSDP byte
+  streams like any other event.
 - **The F8 is the reference board.** Removable 16 A relays and a 12/24 V supply.
 
 ## Decisions still open
@@ -102,7 +120,6 @@ The spike's ESP-IDF app builds (3.7 MB image) but has **not run on a board**.
 | Decision | Needed before | Options |
 |---|---|---|
 | **The clock at boot with no network.** The cache age limit and every schedule need wall time. The ESP32 loses the time when it loses power. Check whether the F8 or B8 has a battery-backed RTC. | Phase 4 | An RTC on the board, or an add-on; or a rule: boot offline with no time means maglocks locked, every tap denied, until SNTP answers. |
-| **OSDP on the board.** On Linux it is Go (`internal/drivers/osdp`). | Phase 4 | The protocol state machine in the core and only the UART in the shell; or libosdp (C) in the shell. |
 | **What parity includes.** Some Linux features have no direct board version. | Phase 4 | The status page, Prometheus metrics, service discovery and the health endpoint: keep, shrink, or drop each. |
 | **How `core.wasm` is updated.** | Phase 5 | Inside the firmware image; or as its own file, updated without new firmware. |
 | **Where the firmware lives.** | Phase 4 | In this repo (for example `firmware/esp32/`), so core and shell version together; or its own repo. |
@@ -224,7 +241,8 @@ events, or effects into hardware or network:
   heartbeat, the status shadow, health requests.
 - **Relays and inputs** on the PCF8575, with the same fail-safe rules as
   [hardware.md](hardware.md#fail-safe-behaviour).
-- **Readers:** OSDP on RS485 (per the open decision).
+- **Readers:** OSDP on RS485: the UART and a timer around the core's OSDP
+  machine (see the decision above).
 - **The store:** the spike's log, plus the cache freshness stamp and age limit,
   and compaction when idle.
 - **Timers:** the core asks for a wake-up time; the shell sets one.
