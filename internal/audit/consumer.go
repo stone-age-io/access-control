@@ -178,7 +178,6 @@ func (c *Consumer) recordFrom(subject string, data []byte) (*core.Record, bool, 
 	rec.Set("portal", portal)
 	rec.Set("type", ptype)
 	rec.Set("kind", kind)
-	rec.Set("credential", str(body["cred"]))
 	rec.Set("user", str(body["user"]))
 	if allow, ok := body["allow"].(bool); ok {
 		rec.Set("allow", allow)

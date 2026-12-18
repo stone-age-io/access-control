@@ -586,7 +586,7 @@ func wantsNotifyType(selected []string, notifyType string) bool {
 // holder and a group window for this portal. A second, partial check here against
 // PocketBase would be an implementation to drift from that one.
 func newDisarmFunc(app core.App, log *logger.Logger) disarm.DisarmFunc {
-	return func(portalCode, cred string) (bool, error) {
+	return func(portalCode, user string) (bool, error) {
 		portal, err := app.FindFirstRecordByFilter("portals", "code = {:code}", dbx.Params{"code": portalCode})
 		if err != nil {
 			return false, nil // unknown portal: nothing to disarm
@@ -609,8 +609,8 @@ func newDisarmFunc(app core.App, log *logger.Logger) disarm.DisarmFunc {
 		if err := app.Save(area); err != nil {
 			return false, err // a real write failure: redeliver
 		}
-		writeDisarmAudit(app, area, portalCode, cred, log)
-		log.Info("area disarmed on entry grant", "area", area.GetString("code"), "portal", portalCode, "cred", cred)
+		writeDisarmAudit(app, area, portalCode, user, log)
+		log.Info("area disarmed on entry grant", "area", area.GetString("code"), "portal", portalCode, "user", user)
 		return true, nil
 	}
 }
@@ -632,10 +632,11 @@ func shouldDisarm(area *core.Record) bool {
 
 // writeDisarmAudit records an entry-disarm to audit_logs. There is no request
 // context (the disarm originates from a controller's grant event, not an operator
-// API call), so it is attributed to the credential + portal rather than an
-// operator. Fail-safe: the disarm has already committed, so a write failure is
-// logged, never propagated.
-func writeDisarmAudit(app core.App, area *core.Record, portal, cred string, log *logger.Logger) {
+// API call), so it is attributed to the cardholder + portal rather than an
+// operator. The grant event carries no credential value (ADR 0010 rule 7 in
+// platform-docs), so neither does the row. Fail-safe: the disarm has already
+// committed, so a write failure is logged, never propagated.
+func writeDisarmAudit(app core.App, area *core.Record, portal, user string, log *logger.Logger) {
 	col, err := app.FindCollectionByNameOrId("audit_logs")
 	if err != nil {
 		log.Error("disarm audit sink unavailable", "error", err)
@@ -648,7 +649,7 @@ func writeDisarmAudit(app core.App, area *core.Record, portal, cred string, log 
 	rec.Set("actor_email", "entry-disarm") // a system actor, not an operator
 	rec.Set("request_url", "/disarm/grant")
 	rec.Set("timestamp", types.NowDateTime())
-	rec.Set("after", map[string]any{"arm_override": "disarmed", "by_credential": cred, "at_portal": portal})
+	rec.Set("after", map[string]any{"arm_override": "disarmed", "by_user": user, "at_portal": portal})
 	if err := app.Save(rec); err != nil {
 		log.Error("failed to write disarm audit row", "area", area.GetString("code"), "error", err)
 	}

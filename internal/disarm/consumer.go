@@ -44,12 +44,13 @@ const (
 // actually disarmed (false = a no-op: not an entry portal, no area, unknown
 // record, or the area is already disarmed / can never be armed). A returned error
 // triggers a Nak (redelivery).
-type DisarmFunc func(portal, cred string) (disarmed bool, err error)
+// user is the cardholder the grant named, for the audit row.
+type DisarmFunc func(portal, user string) (disarmed bool, err error)
 
 // tapBody is the subset of the evt.tap payload the sink reads (mirrors
 // controller.TapEvent's wire tags).
 type tapBody struct {
-	Cred   string `json:"cred"`
+	User   string `json:"user"`
 	Allow  bool   `json:"allow"`
 	Reason string `json:"reason"`
 }
@@ -131,9 +132,11 @@ func (d *Disarmer) Stop() {
 //   - an operator or badge remote grant (cmd.grant: allow_command_grant, no
 //     credential), so a remote door-pop can't silently disarm the building;
 //   - a posture allow (allow_posture_free_access / allow_posture_unlocked). Under
-//     those postures Decide never reads the credential, so the cred on the event
-//     is whatever value was presented. Checking only allow && cred once let any
-//     card, known or not, disarm the area behind a free_access entry door.
+//     those postures Decide never reads the credential, so any card, known or
+//     not, would disarm the area behind a free_access entry door.
+//
+// Only allow_grant passes: Decide returns it only after it checked the
+// credential.
 func (d *Disarmer) process(subject string, data []byte) (string, error) {
 	_, _, thing, kind, ok := d.subj.ParseEvent(subject)
 	if !ok || kind != "tap" {
@@ -143,10 +146,10 @@ func (d *Disarmer) process(subject string, data []byte) (string, error) {
 	if err := json.Unmarshal(data, &ev); err != nil {
 		return "skip", nil // malformed: ack and skip
 	}
-	if !ev.Allow || ev.Cred == "" || ev.Reason != policy.ReasonAllowGrant {
+	if !ev.Allow || ev.Reason != policy.ReasonAllowGrant {
 		return "skip", nil
 	}
-	disarmed, err := d.disarm(thing, ev.Cred)
+	disarmed, err := d.disarm(thing, ev.User)
 	if err != nil {
 		return "", err
 	}

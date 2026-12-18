@@ -154,11 +154,12 @@ posture `autoPosture` while `autoSchedule` is open → standing `posture`), so `
 
 Two postures both "allow without consulting the credential" but differ physically (the controller owns this, not
 `Decide`): `free_access` opens on any tap with the strike pulsing (door stays closed, every entry logged);
-`unlocked` holds the strike open (free passage, no tap needed). **Because they never read the credential, the `cred`
-on an `allow_posture_*` tap event is whatever value was presented** — anything downstream that treats a tap as
-proof of a cardholder must require `allow_grant`, the one allow reached through the credential ladder. The
-entry-disarm sink checked only `allow && cred != ""` and so let any card value disarm the area behind a
-`free_access` entry door.
+`unlocked` holds the strike open (free passage, no tap needed). **Because they never read the credential, an
+`allow_posture_*` tap proves nothing about who tapped** — anything downstream that treats a tap as proof of a
+cardholder must require `allow_grant`, the one allow reached through the credential ladder. The entry-disarm sink
+once checked only for an allow with a credential value and so let any card disarm the area behind a `free_access`
+entry door. The `evt.tap` event names the cardholder by `user` and never carries the credential value (ADR 0010
+rule 7 in platform-docs): the value stays in the controller's diagnostics ring and its `tap decided` log line.
 
 **A commanded grant passes the posture gate too.** `cmd.grant` carries no credential, so it gets its own pure
 sibling, `policy.DecideCommandGrant(p, posture, portal)` — steps 1–2 of `Decide` alone (lockdown → `deny_lockdown`,
@@ -275,7 +276,7 @@ events collection (UI) ◄── internal/audit ◄── ACC_EVENTS JetStream �
   unauthorized open while armed; a grant/REX open is normal passage and never trips). Entry-disarm is the inverse,
   and lives **centrally** (durable arm-state, area spans boxes): accessd's `internal/disarm` sink, not the
   controller, writes `armOverride: disarmed` on a credential grant at a `disarm_on_grant` portal — a tap event
-  with `reason: allow_grant`, never a posture allow (whose `cred` was never checked) or a command grant. A disarm
+  with `reason: allow_grant`, never a posture allow (whose credential was never checked) or a command grant. A disarm
   override (manual or entry-disarm) on a *scheduled* area is **one-shot**: accessd's `internal/armrelease` sweep
   clears it once the area's base arm-state (scheduled `autoArm`/standing, override excluded) is disarmed, so
   scheduled auto-arm + entry-disarm loops without an operator clearing it daily (an area with no `autoSchedule`

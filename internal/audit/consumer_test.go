@@ -23,7 +23,9 @@ func newConsumer(t *testing.T) (*Consumer, *tests.TestApp) {
 }
 
 // A tap event maps onto the events row and persists (validating against the
-// collection schema, including the kind select).
+// collection schema, including the kind select). The body is an older
+// controller's, which still sent the credential value: the row must not keep it
+// (ADR 0010 rule 7).
 func TestRecordFromTap(t *testing.T) {
 	c, app := newConsumer(t)
 	data := []byte(`{"cred":"CARD-001","user":"u_alice","allow":true,"reason":"allow_grant","ts":"2026-01-05T14:00:00Z","source":"osdp"}`)
@@ -37,8 +39,8 @@ func TestRecordFromTap(t *testing.T) {
 		t.Errorf("subject fields = (%q,%q,%q,%q), want (hq,lobby-main,door,tap)",
 			rec.GetString("location"), rec.GetString("portal"), rec.GetString("type"), rec.GetString("kind"))
 	}
-	if rec.GetString("credential") != "CARD-001" || rec.GetString("user") != "u_alice" {
-		t.Errorf("credential/user = (%q,%q)", rec.GetString("credential"), rec.GetString("user"))
+	if rec.GetString("credential") != "" || rec.GetString("user") != "u_alice" {
+		t.Errorf("credential/user = (%q,%q), want (\"\",u_alice)", rec.GetString("credential"), rec.GetString("user"))
 	}
 	if !rec.GetBool("allow") || rec.GetString("reason") != "allow_grant" {
 		t.Errorf("allow/reason = (%v,%q)", rec.GetBool("allow"), rec.GetString("reason"))
@@ -51,7 +53,7 @@ func TestRecordFromTap(t *testing.T) {
 	if err := app.Save(rec); err != nil {
 		t.Fatalf("save events row: %v", err)
 	}
-	if _, err := app.FindFirstRecordByData("events", "credential", "CARD-001"); err != nil {
+	if _, err := app.FindFirstRecordByData("events", "user", "u_alice"); err != nil {
 		t.Errorf("saved events row not found: %v", err)
 	}
 }

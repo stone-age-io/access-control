@@ -33,7 +33,9 @@ const emit = defineEmits<{ close: [] }>()
             <SoftBadge v-if="event.kind === 'tap'" :tone="event.allow ? 'success' : 'error'" dot>{{ event.allow ? 'allow' : 'deny' }}</SoftBadge>
             <span v-else class="opacity-40">n/a</span>
           </div>
-          <div><span class="opacity-50 text-xs uppercase block">Credential</span><code>{{ event.credential || '-' }}</code></div>
+          <!-- Only rows from before ADR 0010 have one: the tap event no longer
+               carries the credential value. -->
+          <div v-if="event.credential"><span class="opacity-50 text-xs uppercase block">Credential</span><code>{{ event.credential }}</code></div>
           <!-- The one place the raw id stays on screen: this is the forensic
                join key, and a detail dialog is where someone is asking exactly
                that. Elsewhere the name alone is what an operator wants. -->

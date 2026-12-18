@@ -322,8 +322,8 @@ internal/natsx/         auth/TLS options + KV helpers over the kit's NATS connec
 internal/logger/        zap wrapper
 internal/metrics/       Prometheus instrumentation (accessd: its own HTTP port; controller: :2114 in the example config)
 
-demo/                   dev-only: rules/ (rule-router activity), telegraf/ (events → VictoriaMetrics),
-                        and the older seed.ps1 + access-demo.yaml
+demo/                   dev-only: rules/ (rule-router activity) and the older seed.ps1 +
+                        access-demo.yaml
 ```
 
 ---
@@ -353,8 +353,8 @@ and running it again moves an organization to a newer contract.
 - **[Hardware & Readers](docs/hardware.md)**: physical I/O. Supported boards,
   pin maps, relay and input polarity, transports, and how to add a board.
 - **[Demo Data](demo/README.md)**: dev and demo tooling around
-  `accessd demo-seed`. rule-router rules that keep the event feed live, a
-  Telegraf config for long-term event storage, and the older PowerShell seed and
+  `accessd demo-seed`. rule-router rules that keep the event feed live, keeping
+  the events in the history service, and the older PowerShell seed and
   simulator.
 
 Design record (in the repo, not on the wiki):

@@ -1,8 +1,8 @@
 # Demo Data
 
 This page covers the demo data and tooling for `accessd`: the built-in
-`demo-seed`, the rule-router rules that keep it busy, a Telegraf config for
-event storage, and the older PowerShell seed and simulator. For building and
+`demo-seed`, the rule-router rules that keep it busy, keeping the events in
+the history service, and the older PowerShell seed and simulator. For building and
 running `accessd` itself, see [Access Control](../README.md).
 
 Everything in this directory is **dev and demo tooling**, not part of either
@@ -54,7 +54,6 @@ running both leaves you with two unrelated demos in one database. Pick one.
 | File | What it is |
 |---|---|
 | [`rules/`](rules) | **Start here for live activity.** rule-router scheduler rules for the `demo-seed` estate. They publish to the *reader* subject, so running `access-controller` processes make the decisions, and every reason code is real. Needs four controllers up; see [`rules/README.md`](rules/README.md). |
-| [`telegraf/`](telegraf) | A Telegraf config that subscribes to the `acc.>` event subtree while `rules/` drives the estate, and writes each event to VictoriaMetrics as a time series: "which door, which site, which box" as long-term, queryable history. Storage only; it decides nothing. |
 | [`seed.ps1`](seed.ps1) | Superseded by `accessd demo-seed`. An idempotent PowerShell seed that drives the REST API: sites, controllers, portals, an armed area, roles, people, credentials, badge logins, visitor passes, and a backfill of recent events plus unacknowledged alarms. |
 | [`access-demo.yaml`](access-demo.yaml) | The older simulator, for `seed.ps1`'s company and for a deployment with **no controller running**. It injects finished `evt.tap` events into the audit subtree. Use it when you want a moving event feed and nothing else. |
 
@@ -171,7 +170,57 @@ of text), but the UI links nowhere.
 
 ---
 
-## 5. Keeping seed.ps1 in Step with the Schema
+## 5. History
+
+The platform's demo runs a history service for Northwind, which keeps its
+events in VictoriaLogs for as long as you like. accessd's `ACC_EVENTS` stream
+is in the same account, so the same service keeps the access events too: one
+history service for each organization, whatever apps it runs.
+
+Set it up as the platform repository's
+[demo/history](https://github.com/stone-age-io/platform/blob/main/demo/history/README.md)
+says, then start the service with `ACC_EVENTS` beside `COLDCHAIN`:
+
+```bash
+set -a; . demo/history/northwind.env; set +a
+STREAMS=COLDCHAIN,ACC_EVENTS ./history
+```
+
+accessd creates `ACC_EVENTS` on its first serve, so start accessd first. The
+service reads the stream from its first message, so it keeps every event since
+then. The seeded history is not among them: `demo-seed` writes those rows
+straight into `events`, not to the stream.
+
+In the VictoriaLogs UI (<http://localhost:9428/select/vmui/>):
+
+```
+kind:acc allow:false
+kind:acc allow:false | stats by (reason) count() as taps
+kind:acc reason:allow_command_grant
+kind:acc status:offline
+```
+
+The denied taps; why taps were denied; the doors operators opened remotely;
+the controllers that went offline. A record is the event plus `kind` (`acc`),
+`code` (the site), `org`, `subject` and `msg_id`, so `subject` tells a door's
+tap from its alarm.
+
+What is not kept:
+
+- **The card value.** The tap event names the cardholder by `user` and never
+  carries it (ADR 0010 rule 7 in platform-docs). `DROP_FIELDS` still drops a
+  `cred` from an older controller.
+- **Raw presentations** on the `tap` channel, and the **commands**. No stream
+  holds them.
+- **Heartbeats.** A controller's liveness is in its `evt.ctrl.{code}.state`
+  events, which accessd publishes when a box goes offline or comes back.
+
+accessd's and each controller's Prometheus `/metrics` can go in the same
+VictoriaMetrics: add them to the platform demo's `scrape.yaml`.
+
+---
+
+## 6. Keeping seed.ps1 in Step with the Schema
 
 `seed.ps1` writes through the REST API, so the same rules and validators apply
 as in the UI. Two things about the current schema matter most, and the script
@@ -191,7 +240,7 @@ so check the summary line rather than assuming a clean run.
 
 ---
 
-## 6. Where to Go Next
+## 7. Where to Go Next
 
 - Building and running `accessd`: [Access Control](../README.md)
 - Every config key and env override: [Configuration Reference](../docs/configuration.md)

@@ -8,30 +8,30 @@ import (
 	"github.com/stone-age-io/access-control/internal/subjects"
 )
 
-type disarmCall struct{ portal, cred string }
+type disarmCall struct{ portal, user string }
 
 // newDisarmer builds a Disarmer whose DisarmFunc records calls and returns the
 // given (disarmed, err) result.
 func newDisarmer(t *testing.T, result bool, ferr error) (*Disarmer, *[]disarmCall) {
 	t.Helper()
 	var calls []disarmCall
-	fn := func(portal, cred string) (bool, error) {
-		calls = append(calls, disarmCall{portal, cred})
+	fn := func(portal, user string) (bool, error) {
+		calls = append(calls, disarmCall{portal, user})
 		return result, ferr
 	}
 	return New(nil, "ACC_EVENTS", subjects.Default(), fn, logger.NewNopLogger(), nil), &calls
 }
 
-// A valid credential grant disarms the portal's area, passing the portal + cred.
+// A valid credential grant disarms the portal's area, passing the portal + user.
 func TestProcessGrantDisarms(t *testing.T) {
 	d, calls := newDisarmer(t, true, nil)
 	status, err := d.process("acc.hq.evt.door.lobby-main.tap",
-		[]byte(`{"cred":"CARD-001","allow":true,"reason":"allow_grant","ts":"2026-01-05T14:00:00Z"}`))
+		[]byte(`{"user":"u_alice","allow":true,"reason":"allow_grant","ts":"2026-01-05T14:00:00Z"}`))
 	if err != nil || status != "disarmed" {
 		t.Fatalf("process = (%q,%v), want (disarmed,nil)", status, err)
 	}
-	if len(*calls) != 1 || (*calls)[0].portal != "lobby-main" || (*calls)[0].cred != "CARD-001" {
-		t.Errorf("disarm calls = %+v, want one (lobby-main,CARD-001)", *calls)
+	if len(*calls) != 1 || (*calls)[0].portal != "lobby-main" || (*calls)[0].user != "u_alice" {
+		t.Errorf("disarm calls = %+v, want one (lobby-main,u_alice)", *calls)
 	}
 }
 
@@ -39,7 +39,7 @@ func TestProcessGrantDisarms(t *testing.T) {
 func TestProcessDenyNoDisarm(t *testing.T) {
 	d, calls := newDisarmer(t, true, nil)
 	status, err := d.process("acc.hq.evt.door.lobby-main.tap",
-		[]byte(`{"cred":"CARD-001","allow":false,"reason":"deny_no_access","ts":"2026-01-05T14:00:00Z"}`))
+		[]byte(`{"user":"u_alice","allow":false,"reason":"deny_no_access","ts":"2026-01-05T14:00:00Z"}`))
 	if err != nil || status != "skip" {
 		t.Fatalf("process = (%q,%v), want (skip,nil)", status, err)
 	}
@@ -63,16 +63,16 @@ func TestProcessCommandGrantNoDisarm(t *testing.T) {
 }
 
 // Under free_access or unlocked posture policy.Decide allows without reading the
-// credential, so the cred on the event is whatever was presented: a card nobody
-// issued, a revoked one, a stranger's. Only allow_grant, the reason Decide returns
+// credential, so the card presented may be one nobody issued, a revoked one, a
+// stranger's. Only allow_grant, the reason Decide returns
 // after actually checking the credential, may disarm. So may nothing the sink does
 // not recognise, including a body with no reason at all.
 func TestProcessPostureAllowNoDisarm(t *testing.T) {
 	for _, body := range []string{
-		`{"cred":"NOT-A-CARD","allow":true,"reason":"allow_posture_free_access","ts":"2026-01-05T14:00:00Z"}`,
-		`{"cred":"NOT-A-CARD","allow":true,"reason":"allow_posture_unlocked","ts":"2026-01-05T14:00:00Z"}`,
-		`{"cred":"NOT-A-CARD","allow":true,"ts":"2026-01-05T14:00:00Z"}`,
-		`{"cred":"NOT-A-CARD","allow":true,"reason":"allow_area_grant","ts":"2026-01-05T14:00:00Z"}`,
+		`{"allow":true,"reason":"allow_posture_free_access","ts":"2026-01-05T14:00:00Z"}`,
+		`{"allow":true,"reason":"allow_posture_unlocked","ts":"2026-01-05T14:00:00Z"}`,
+		`{"allow":true,"ts":"2026-01-05T14:00:00Z"}`,
+		`{"allow":true,"reason":"allow_area_grant","ts":"2026-01-05T14:00:00Z"}`,
 	} {
 		d, calls := newDisarmer(t, true, nil)
 		status, err := d.process("acc.hq.evt.door.lobby-main.tap", []byte(body))
@@ -95,7 +95,7 @@ func TestProcessSkipsNonTap(t *testing.T) {
 		"acc.hq.evt.fire",
 		"acc.hq.evt",
 	} {
-		status, err := d.process(subj, []byte(`{"allow":true,"cred":"CARD-001","reason":"allow_grant"}`))
+		status, err := d.process(subj, []byte(`{"allow":true,"user":"u_alice","reason":"allow_grant"}`))
 		if err != nil || status != "skip" {
 			t.Errorf("process(%q) = (%q,%v), want (skip,nil)", subj, status, err)
 		}
@@ -109,7 +109,7 @@ func TestProcessSkipsNonTap(t *testing.T) {
 func TestProcessNonEntryPortalSkips(t *testing.T) {
 	d, _ := newDisarmer(t, false, nil) // no-op: not an entry door
 	status, err := d.process("acc.hq.evt.door.lobby-main.tap",
-		[]byte(`{"cred":"CARD-001","allow":true,"reason":"allow_grant","ts":"2026-01-05T14:00:00Z"}`))
+		[]byte(`{"user":"u_alice","allow":true,"reason":"allow_grant","ts":"2026-01-05T14:00:00Z"}`))
 	if err != nil || status != "skip" {
 		t.Errorf("process = (%q,%v), want (skip,nil)", status, err)
 	}
@@ -119,7 +119,7 @@ func TestProcessNonEntryPortalSkips(t *testing.T) {
 func TestProcessDisarmErrorNaks(t *testing.T) {
 	d, _ := newDisarmer(t, false, errors.New("db down"))
 	if _, err := d.process("acc.hq.evt.door.lobby-main.tap",
-		[]byte(`{"cred":"CARD-001","allow":true,"reason":"allow_grant","ts":"2026-01-05T14:00:00Z"}`)); err == nil {
+		[]byte(`{"user":"u_alice","allow":true,"reason":"allow_grant","ts":"2026-01-05T14:00:00Z"}`)); err == nil {
 		t.Fatal("want error (Nak) on disarm failure, got nil")
 	}
 }

@@ -315,7 +315,6 @@ func (r *Runtime) handleTap(tap drivers.Tap) {
 	location, ptype := r.portalAddr(tap.Portal)
 	if ptype != "" {
 		if err := r.emit.Emit(r.subs.EventTap(location, ptype, tap.Portal), TapEvent{
-			Cred:   tap.Credential,
 			User:   d.User,
 			Allow:  d.Allow,
 			Reason: d.Reason,

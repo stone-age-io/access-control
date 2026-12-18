@@ -234,7 +234,7 @@ union across two collections.
 
 accessd emits the `evt.tap` with `allow:false` directly from
 [`internal/badgeapi`](../internal/badgeapi). Downstream is safe by construction: the
-disarm sink already filters `allow && cred != ""`, and notify only handles
+disarm sink already requires `allow` with `reason: allow_grant`, and notify only handles
 `alarm`/`fire`.
 
 Set `source` on the emitted event (`badge`) — and while in there, the command-grant

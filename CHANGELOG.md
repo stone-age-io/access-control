@@ -12,6 +12,25 @@ record for that period, and this file starts where the versioned releases do.
 
 ## [Unreleased]
 
+### Changed
+
+- **The tap event no longer carries the credential value** (ADR 0010 rule 7
+  in platform-docs). `acc.{location}.evt.{type}.{thing}.tap` is
+  `{"user","allow","reason","ts","source"?}`: it names the cardholder by
+  `user`, and a stream keeps no secret. The value stays on the controller, in
+  its diagnostics page and its `tap decided` log line. New `events` rows have
+  no `credential`, and the event detail shows one only on older rows. An
+  entry-disarm's audit row names the cardholder (`by_user`) instead of the
+  credential (`by_credential`). A rule or dashboard that read `cred` from the
+  event reads `user` instead. An older controller still sends `cred`, and
+  accessd ignores it.
+
+### Removed
+
+- **The demo's Telegraf config** (`demo/telegraf`). The platform demo's
+  history service keeps the access events from `ACC_EVENTS` in VictoriaLogs:
+  see [Demo Data](demo/README.md#5-history).
+
 ## [0.4.0] - 2026-11-22
 
 The platform keeps accessd's and each controller's NATS creds file current

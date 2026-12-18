@@ -66,7 +66,7 @@ it.
 | `acc.{location}.cmd.{type}.{thing}.grant` | → ctrl | core NATS | `{"seconds":N,"actor":"…","reason":"…","source"?}` |
 | `acc.{location}.cmd.auxout.{thing}.output` | → ctrl | core NATS | `{"action":"on"\|"off"\|"pulse","seconds":N,"actor":"…","reason":"…"}` |
 | `acc.{location}.evt.fire` | ↔ | core NATS → JetStream | `{"active":bool,"ts"}` |
-| `acc.{location}.evt.{type}.{thing}.tap` | ctrl → (accessd → for a denied badge unlock) | core NATS → JetStream | `{"cred","user","allow","reason","ts","source"?}` |
+| `acc.{location}.evt.{type}.{thing}.tap` | ctrl → (accessd → for a denied badge unlock) | core NATS → JetStream | `{"user","allow","reason","ts","source"?}` |
 | `acc.{location}.evt.{type}.{thing}.state` | ctrl → | core NATS → JetStream | `{"posture","actor?","reason?","ts"}` |
 | `acc.{location}.evt.{type}.{thing}.alarm` | ctrl → | core NATS → JetStream | `{"type","ts"}` |
 | `acc.{location}.evt.area.{code}.alarm` | ctrl → | core NATS → JetStream | `{"type":"intrusion","point","ts"}` |
@@ -81,6 +81,13 @@ accessd →: accessd publishes. ↔: both (see fire under
 
 All bodies are JSON, except that a `tap` subject also accepts a bare credential
 string. `ts` is RFC 3339 UTC.
+
+The credential value travels only on the `tap` channel, which no stream
+stores. The `evt.tap` decision names the cardholder by `user` and never
+carries the value, because a stream keeps it (ADR 0010 rule 7 in
+platform-docs). To trace a card, use the controller's diagnostics page or its
+`tap decided` log line ([Controller](controller.md)). Earlier releases sent
+`cred` on the event, and the `events` rows they wrote keep it.
 
 Every publish on the `evt` channel carries a `Nats-Msg-Id` header, made once per
 event, so `ACC_EVENTS` stores an event once within its duplicate window even if
@@ -235,7 +242,7 @@ Both binaries register as NATS micro services, so `nats micro ls` (or any
   credential grant, operator-initiated, and distinct from a standing posture
   change. `seconds <= 0` (or omitted) falls back to the portal's configured
   `pulseSeconds`. It emits an `evt.tap` with `allow=true`,
-  `reason=allow_command_grant`, empty `cred`, and `user` set to the issuing
+  `reason=allow_command_grant` and `user` set to the issuing
   actor, so the open is attributable in the audit trail. The optional `source`
   names the remote surface that sent it and is copied onto that event. The
   badge tier sends `badge`. Absent or empty (the operator route, and any older
@@ -417,15 +424,14 @@ audit and notify consumers:
 | Deliver policy | `DeliverNew` |
 | Filter | `acc.*.evt.*.*.tap` |
 
-- Only a **credential** grant disarms: `allow` with a `cred` **and**
-  `reason=allow_grant`, the one allow `policy.Decide` returns after checking
-  the credential, its holder and a group window for the portal. A deny is
-  ignored. An operator or badge remote `cmd.grant` (`allow_command_grant`, no
-  `cred`) cannot silently disarm a building. Neither can a posture allow:
-  under `free_access` or `unlocked`, `policy.Decide` answers
-  `allow_posture_free_access` / `allow_posture_unlocked` without consulting
-  the credential, so the `cred` on that event is whatever value was presented,
-  and the sink skips it. A legitimate cardholder entering under one of those
+- Only a **credential** grant disarms: `allow` with `reason=allow_grant`, the
+  one allow `policy.Decide` returns after checking the credential, its holder
+  and a group window for the portal. A deny is ignored. An operator or badge
+  remote `cmd.grant` (`allow_command_grant`) cannot silently disarm a
+  building. Neither can a posture allow: under `free_access` or `unlocked`,
+  `policy.Decide` answers `allow_posture_free_access` /
+  `allow_posture_unlocked` without consulting the credential, so any card
+  would pass, and the sink skips it. A legitimate cardholder entering under one of those
   postures does not disarm the area either. Disarm it from the console, or let
   its schedule do it.
 - The write is idempotent and skips an area that is already overridden to
@@ -490,8 +496,9 @@ The published body is:
 
 `actor` names the person rather than an operator email. `source: badge` makes
 the controller's resulting `evt.tap` say so (an operator grant's says
-`command`). The grant carries no `cred`, so, like an operator door-pop, a badge
-remote unlock **cannot** trigger entry-disarm.
+`command`). The grant is `allow_command_grant`, not a credential grant, so,
+like an operator door-pop, a badge remote unlock **cannot** trigger
+entry-disarm.
 
 A badge action never publishes on the `tap` channel. `Tap.Source` exists so a physical
 read is distinguishable from a synthesized one. A phone-initiated open is a

@@ -261,8 +261,8 @@ func TestGrantRefusedUnderOverride(t *testing.T) {
 			if len(taps) != 1 {
 				t.Fatalf("%s/source=%q: tap events = %+v, want exactly one", tc.posture, src.sent, taps)
 			}
-			if ev := taps[0]; ev.Allow || ev.Reason != tc.wantReason || ev.Source != src.want || ev.User != "badge:holder" || ev.Cred != "" {
-				t.Errorf("%s/source=%q: tap event = %+v, want deny %q, source %q, user badge:holder, no cred",
+			if ev := taps[0]; ev.Allow || ev.Reason != tc.wantReason || ev.Source != src.want || ev.User != "badge:holder" {
+				t.Errorf("%s/source=%q: tap event = %+v, want deny %q, source %q, user badge:holder",
 					tc.posture, src.sent, ev, tc.wantReason, src.want)
 			}
 			if !emit.hasSubject("acc.hq.evt.door.lobby-main.tap") {
