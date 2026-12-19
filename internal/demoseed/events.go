@@ -75,12 +75,15 @@ var eventMix = []eventSpec{
 	// Suspended PERSON, active card.
 	{Portal: "kc-dc1-dock-a", Holder: "nw-glen", Allow: false, Reason: policy.ReasonDenyRevoked, Source: subjects.SourceOSDP, Weight: 4, LoHour: 5, HiHour: 21},
 	// Active person, revoked CARD. Same reason code, different half of the
-	// ladder — the credential detail is what tells them apart.
+	// ladder. The event cannot tell them apart, since it carries no credential
+	// value (ADR 0010 rule 7): the cardholder's record does, where nw-glen is
+	// suspended and nw-brett's card is revoked.
 	{Portal: "kc-dc1-dock-a", Holder: "nw-brett", Allow: false, Reason: policy.ReasonDenyRevoked, Source: subjects.SourceOSDP, Weight: 4, LoHour: 5, HiHour: 21},
 	// A visitor pass presented after its valid_until.
 	{Portal: "kc-office-lobby", Holder: "nw-visit-expired", Allow: false, Reason: policy.ReasonDenyExpired, Source: subjects.SourceOSDP, Weight: 3, LoHour: 8, HiHour: 17},
 	// A card nobody enrolled — the most common real-world denial, and the one
-	// with no cardholder to show.
+	// with no cardholder to show. Its value is on the controller, in the
+	// diagnostics page and the `tap decided` log line, not in the event.
 	{Portal: "kc-dc1-main", Allow: false, Reason: policy.ReasonDenyUnknownCredential, Source: subjects.SourceOSDP, Weight: 5, LoHour: 5, HiHour: 22},
 }
 
@@ -113,14 +116,8 @@ var alarmMix = []alarmSpec{
 
 // seedEvents writes the backdated projection rows.
 func (s *seeder) seedEvents() error {
-	// Credentials by holder, so an event row can carry the value a reader would
-	// have presented rather than a made-up one.
-	credByHolder := map[string]string{}
 	holderName := map[string]string{}
 	for _, ch := range cardholders {
-		if ch.Credential != "" {
-			credByHolder[ch.ExternalID] = ch.Credential
-		}
 		holderName[ch.ExternalID] = ch.Name
 	}
 
@@ -189,25 +186,19 @@ func (s *seeder) seedEvents() error {
 		}
 		ts := s.at(daysAgo, spec.LoHour, spec.HiHour)
 
-		cred := credByHolder[spec.Holder]
-		if spec.Reason == policy.ReasonDenyUnknownCredential {
-			// A card the system has never seen. Deliberately outside the seeded
-			// NW-CARD- range so it cannot collide with a real one.
-			cred = fmt.Sprintf("UNKNOWN-%06d", s.rng.Intn(999999))
-		}
-
+		// No `credential`: a tap event carries no credential value (ADR 0010
+		// rule 7), so no row accessd projects since 0.5.0 has one.
 		if err := s.event(map[string]any{
-			"location":   portalLoc[spec.Portal],
-			"portal":     spec.Portal,
-			"type":       portalType[spec.Portal],
-			"kind":       "tap",
-			"credential": cred,
-			"user":       holderID[spec.Holder],
-			"user_name":  holderName[spec.Holder],
-			"allow":      spec.Allow,
-			"reason":     spec.Reason,
-			"source":     spec.Source,
-			"ts":         ts.Format(time.RFC3339),
+			"location":  portalLoc[spec.Portal],
+			"portal":    spec.Portal,
+			"type":      portalType[spec.Portal],
+			"kind":      "tap",
+			"user":      holderID[spec.Holder],
+			"user_name": holderName[spec.Holder],
+			"allow":     spec.Allow,
+			"reason":    spec.Reason,
+			"source":    spec.Source,
+			"ts":        ts.Format(time.RFC3339),
 			"payload": map[string]any{
 				"seeded": true,
 			},

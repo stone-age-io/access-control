@@ -12,6 +12,14 @@ record for that period, and this file starts where the versioned releases do.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`demo-seed`'s tap rows carry no credential,** as no event has since
+  0.5.0. The seed still wrote the card value on every backdated tap, so the
+  demo's event detail showed a credential that a real install never shows.
+  The two `deny_revoked` rows are told apart by the cardholder's record:
+  `nw-glen` is suspended, and `nw-brett`'s card is revoked.
+
 ## [0.5.0] - 2026-12-18
 
 **Breaking:** the tap event names the cardholder by `user` and no longer

@@ -521,6 +521,23 @@ func TestEventHistoryCoversAllowsAndEveryDenialCause(t *testing.T) {
 	}
 }
 
+// A seeded row carries what a live event carries. Since 0.5.0 no tap event
+// carries the credential value (ADR 0010 rule 7), so no seeded row may either:
+// the demo would show a credential that a real install never shows.
+func TestSeededEventsCarryNoCredential(t *testing.T) {
+	app := seedOnce(t)
+
+	events, err := app.FindAllRecords("events")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range events {
+		if c := e.GetString("credential"); c != "" {
+			t.Errorf("event %s (%s, %s) carries credential %q", e.Id, e.GetString("kind"), e.GetString("reason"), c)
+		}
+	}
+}
+
 // Every event names a portal and location that actually exist. A dangling name
 // renders as a row pointing at nothing.
 func TestEventsReferenceRealPortals(t *testing.T) {
