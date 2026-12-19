@@ -41,6 +41,10 @@ record for that period, and this file starts where the versioned releases do.
   release, now carry the tz database built in as the fallback. Where the
   system has zoneinfo it still comes first. Each binary is about 450 KB
   larger.
+- **accessd's area arm/disarm and controller online/offline events carry a
+  `Nats-Msg-Id`**, like every other event since 0.3.0, so `ACC_EVENTS` keeps
+  one copy of each within its duplicate window. They were published without
+  one.
 
 ## [0.4.0] - 2026-11-22
 

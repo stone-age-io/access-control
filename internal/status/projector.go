@@ -75,9 +75,10 @@ type Projector struct {
 	m    *metrics.Metrics
 
 	// publish emits one arm-transition event. Defaults to the NATS connection's
-	// Publish; nil when no connection was supplied, in which case transitions are
+	// PublishMsg of subjects.EventMsg, so it carries a Nats-Msg-Id like every other
+	// event; nil when no connection was supplied, in which case transitions are
 	// projected but not emitted. Injected so tests can observe them — the same shape
-	// as health.Monitor.publish and notify.SendFunc.
+	// as liveness.Monitor.publish and notify.SendFunc.
 	publish func(subject string, data []byte) error
 
 	wg         sync.WaitGroup
@@ -95,7 +96,9 @@ type Projector struct {
 func New(app core.App, kv jetstream.KeyValue, nc *nats.Conn, subj subjects.Subjects, log *logger.Logger, m *metrics.Metrics) *Projector {
 	var pub func(string, []byte) error
 	if nc != nil {
-		pub = nc.Publish
+		pub = func(subject string, data []byte) error {
+			return nc.PublishMsg(subjects.EventMsg(subject, data))
+		}
 	}
 	return &Projector{
 		app:     app,
@@ -382,7 +385,7 @@ func (p *Projector) apply(key string, value []byte) {
 }
 
 // emitArmTransition publishes an area's arm/disarm to
-// {app}.{location}.area.{code}.evt.state. Fail-safe: the projection has already
+// {app}.{location}.evt.area.{code}.state. Fail-safe: the projection has already
 // committed, so a publish failure is logged and swallowed — point_status must never
 // depend on the event landing.
 //

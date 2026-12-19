@@ -58,7 +58,8 @@ type Monitor struct {
 	wg     sync.WaitGroup
 
 	// publish emits one liveness event. It defaults to the NATS connection's
-	// Publish and is nil when no connection was supplied (then nothing is emitted).
+	// PublishMsg of subjects.EventMsg, so it carries a Nats-Msg-Id like every other
+	// event, and is nil when no connection was supplied (then nothing is emitted).
 	// Injected rather than called through mon.nc directly so tests can observe the
 	// transitions — the same shape as notify.SendFunc and disarm.DisarmFunc.
 	publish func(subject string, data []byte) error
@@ -76,7 +77,9 @@ func New(app core.App, nc *nats.Conn, subj subjects.Subjects, offlineAfter time.
 	}
 	var pub func(string, []byte) error
 	if nc != nil {
-		pub = nc.Publish
+		pub = func(subject string, data []byte) error {
+			return nc.PublishMsg(subjects.EventMsg(subject, data))
+		}
 	}
 	return &Monitor{
 		publish:      pub,
@@ -162,7 +165,7 @@ func (mon *Monitor) markOnline(code string) error {
 }
 
 // emitLiveness publishes a controller's liveness transition to
-// {app}.{location}.ctrl.{code}.evt.state. Fail-safe: the record write has already
+// {app}.{location}.evt.ctrl.{code}.state. Fail-safe: the record write has already
 // committed, so a publish failure is logged and swallowed — liveness in the
 // controllers record must never depend on the event landing.
 //
