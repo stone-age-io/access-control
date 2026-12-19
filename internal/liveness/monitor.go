@@ -185,7 +185,7 @@ func (mon *Monitor) emitLiveness(rec *core.Record, status string) {
 	}
 	body, err := json.Marshal(map[string]any{
 		"status":   status,
-		"lastSeen": rec.GetDateTime("last_seen").String(),
+		"lastSeen": rfc3339(rec.GetDateTime("last_seen")),
 		"ts":       time.Now().UTC().Format(time.RFC3339),
 	})
 	if err != nil {
@@ -254,4 +254,15 @@ func (mon *Monitor) sweep() {
 		// transition — a settled offline box never re-emits.
 		mon.emitLiveness(rec, statusOffline)
 	}
+}
+
+// rfc3339 formats a record datetime for the wire, as every time in a payload
+// is (platform Message Design §4). PocketBase's own String() is
+// "2006-01-02 15:04:05.000Z", which a JSON reader does not take for a time.
+// A controller never seen has no last_seen, and gets "".
+func rfc3339(d types.DateTime) string {
+	if d.IsZero() {
+		return ""
+	}
+	return d.Time().UTC().Format(time.RFC3339Nano)
 }

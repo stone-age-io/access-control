@@ -135,8 +135,9 @@ they would flood it. An online↔offline flip is one event per outage, and it is
 audited. `ctrl` is the reserved controller token the heartbeat also uses. The
 heartbeat rides its own channel, so the stream cannot capture it; this event
 rides `evt`, so it can. `status` is `online`/`offline`. `lastSeen` is
-the controller record's `last_seen` in PocketBase's datetime format
-(`2006-01-02 15:04:05.000Z`), not RFC 3339. The subject's `{location}` comes
+the controller record's `last_seen` in RFC 3339, such as
+`2026-12-19T17:31:47.351Z`, or `""` for a controller never seen. Before
+this release it was PocketBase's datetime format (`2006-01-02 15:04:05.000Z`). The subject's `{location}` comes
 from the `controllers` record's location, not from the heartbeat subject.
 
 ### Subscriptions

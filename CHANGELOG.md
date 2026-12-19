@@ -12,6 +12,13 @@ record for that period, and this file starts where the versioned releases do.
 
 ## [Unreleased]
 
+### Changed
+
+- **A controller's `state` event carries `lastSeen` in RFC 3339**
+  (`2026-12-19T17:31:47.351Z`), as every time in a payload, not PocketBase's
+  `2006-01-02 15:04:05.000Z`. A controller never seen still sends `""`. A
+  reader that parsed the old format must take RFC 3339.
+
 ### Fixed
 
 - **`demo-seed`'s tap rows carry no credential,** as no event has since
