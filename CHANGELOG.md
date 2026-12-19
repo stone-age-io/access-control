@@ -12,6 +12,13 @@ record for that period, and this file starts where the versioned releases do.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-18
+
+**Breaking:** the tap event names the cardholder by `user` and no longer
+carries the credential value (ADR 0010 in platform-docs). A rule or dashboard
+that read `cred` reads `user` instead. Locations also keep their timezones on
+a host with no tz database.
+
 ### Changed
 
 - **The tap event no longer carries the credential value** (ADR 0010 rule 7
@@ -354,7 +361,8 @@ Also found in that audit:
 - **A database created before 2026-07-26**, when `cardholders` became an auth
   collection, cannot migrate onto this schema. Start from a fresh `pb_data`.
 
-[Unreleased]: https://github.com/stone-age-io/access-control/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/stone-age-io/access-control/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/stone-age-io/access-control/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/stone-age-io/access-control/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/stone-age-io/access-control/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/stone-age-io/access-control/compare/v0.1.0...v0.2.0
