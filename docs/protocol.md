@@ -82,10 +82,20 @@ accessd →: accessd publishes. ↔: both (see fire under
 All bodies are JSON, except that a `tap` subject also accepts a bare credential
 string. `ts` is RFC 3339 UTC.
 
-The credential value travels only on the `tap` channel, which no stream
-stores. The `evt.tap` decision names the cardholder by `user` and never
-carries the value, because a stream keeps it (ADR 0010 rule 7 in
-platform-docs). To trace a card, use the controller's diagnostics page or its
+A credential value is in two places on the bus:
+
+- **The `tap` channel**, which no stream stores.
+- **The policy bucket.** A credential's record is the `ACC_POLICY` key
+  `cred.{value}` ([Policy KV](#8-policy-kv-acc_policy)), so the bucket, every
+  controller that mirrors it, and each controller's offline cache hold the
+  value of every credential in the organization. Only accessd and the
+  controllers need to read the bucket, and the contract's roles grant no one
+  else. Check that any other role that reads `$KV.ACC_POLICY.>` or
+  direct-gets from `KV_ACC_POLICY`, such as a console operator's `>`, belongs
+  to someone who may see card numbers.
+
+The `evt.tap` decision names the cardholder by `user` and never carries the
+value, because a stream keeps it (ADR 0010 rule 7 in platform-docs). To trace a card, use the controller's diagnostics page or its
 `tap decided` log line ([Controller](controller.md)). Earlier releases sent
 `cred` on the event, and the `events` rows they wrote keep it.
 
@@ -415,8 +425,9 @@ spans controllers, so this cannot be a local edge action. The edge emits the
 `evt.tap` it already emits. accessd's **disarm sink** (`internal/disarm`)
 observes the grant and writes the same durable `armOverride: disarmed` the
 manual disarm route writes, and the mirror converges every peer controller.
-The disarm sink is a third independent durable on `ACC_EVENTS`, beside the
-audit and notify consumers:
+The disarm sink is one of
+[four independent durables](accessd.md#the-four-durables) on `ACC_EVENTS`,
+beside the audit, notify and webhook consumers:
 
 | Property | Value |
 | :--- | :--- |

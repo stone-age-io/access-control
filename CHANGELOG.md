@@ -19,6 +19,12 @@ record for that period, and this file starts where the versioned releases do.
   demo's event detail showed a credential that a real install never shows.
   The two `deny_revoked` rows are told apart by the cardholder's record:
   `nw-glen` is suspended, and `nw-brett`'s card is revoked.
+- **The protocol doc says where card numbers are.** It said the credential
+  value travels only on the `tap` channel, but each credential is the
+  `ACC_POLICY` key `cred.{value}`, so the bucket, every controller and its
+  offline cache hold every card number in the organization. It also called the
+  disarm sink the third durable on `ACC_EVENTS`; with the webhook sink it is
+  one of four.
 
 ## [0.5.0] - 2026-12-18
 
