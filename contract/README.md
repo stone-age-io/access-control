@@ -16,9 +16,16 @@ it does not name. See `stone apply --help` (TEMPLATES).
 
 | Thing Type | Process | NATS role |
 |---|---|---|
-| `accessd` | `accessd` | `accessd` |
+| `access-server` | `accessd` | `accessd` |
 | `access-controller` | each edge controller | `access-controller` |
 | `access-door`, `access-gate` | a portal; inventory only, it has no credential of its own | none |
+
+The server's Thing Type was `accessd`, with the prefix `app.acc.{thing}`,
+before ADR 0011 in platform-docs named every central process `{app}-server`
+with the default prefix. The binary and its role keep the name `accessd`. A
+Thing's type can't change, so an organization that already runs accessd
+recreates its Thing with the same code under `access-server`, gives it a NATS
+user, and then deletes the old type.
 
 Give each process's NATS user the role in its row. The role is shared by every
 Thing of that kind, so its subjects use `*` for the location and the Thing;

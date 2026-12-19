@@ -102,7 +102,7 @@ To set it up:
 
 1. Apply the contract to the organization, as an owner or admin:
    `stone apply --template contract/`.
-2. Provision a Thing for accessd on the `accessd` Thing Type and NATS role,
+2. Provision a Thing for accessd on the `access-server` Thing Type and the `accessd` NATS role,
    and one per controller on `access-controller`:
    `stone thing provision --code ctrl-hq-1 --name "HQ controller 1" --type <type id> --nats-mode auto --nats-role <role id>`.
    Record the email and password it prints once.

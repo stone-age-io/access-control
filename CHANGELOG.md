@@ -14,6 +14,13 @@ record for that period, and this file starts where the versioned releases do.
 
 ### Changed
 
+- **The contract's server Thing Type is `access-server`**, with the
+  platform's default prefix, instead of `accessd` with `app.acc.{thing}`
+  (ADR 0011 rule 2 in platform-docs). The binary and the `accessd` NATS role
+  keep their names. A Thing's type can't change, so an organization that runs
+  accessd recreates its Thing with the same code under the new type, gives it
+  a NATS user, and deletes the old type (`contract/README.md`). Nothing on the
+  wire changes: accessd publishes nothing under its own prefix.
 - **A controller's `state` event carries `lastSeen` in RFC 3339**
   (`2026-12-19T17:31:47.351Z`), as every time in a payload, not PocketBase's
   `2006-01-02 15:04:05.000Z`. A controller never seen still sends `""`. A
