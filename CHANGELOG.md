@@ -12,8 +12,16 @@ record for that period, and this file starts where the versioned releases do.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-19
+
+**Breaking** for an organization that already runs accessd, which recreates
+its Thing under the renamed `access-server` type, and for a reader of a
+controller's `lastSeen`, which is now RFC 3339.
+
 ### Changed
 
+- **Built on kit v0.3.0** (from v0.2.0). Nothing changes in behaviour or
+  config.
 - **The contract's server Thing Type is `access-server`**, with the
   platform's default prefix, instead of `accessd` with `app.acc.{thing}`
   (ADR 0011 rule 2 in platform-docs). The binary and the `accessd` NATS role
@@ -389,7 +397,8 @@ Also found in that audit:
 - **A database created before 2026-07-26**, when `cardholders` became an auth
   collection, cannot migrate onto this schema. Start from a fresh `pb_data`.
 
-[Unreleased]: https://github.com/stone-age-io/access-control/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/stone-age-io/access-control/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/stone-age-io/access-control/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/stone-age-io/access-control/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/stone-age-io/access-control/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/stone-age-io/access-control/compare/v0.2.0...v0.3.0
