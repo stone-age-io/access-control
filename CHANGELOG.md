@@ -31,6 +31,17 @@ record for that period, and this file starts where the versioned releases do.
   history service keeps the access events from `ACC_EVENTS` in VictoriaLogs:
   see [Demo Data](demo/README.md#5-history).
 
+### Fixed
+
+- **A location keeps its timezone on a host with no tz database.**
+  `time.LoadLocation` reads the system's zoneinfo, which a Windows install
+  without Go does not have, so there every location fell back to UTC: a
+  weekday 08:00 schedule opened at 08:00 UTC, which in New York is 05:00. The
+  controller, and accessd's simulator, badge remote unlock and one-shot disarm
+  release, now carry the tz database built in as the fallback. Where the
+  system has zoneinfo it still comes first. Each binary is about 450 KB
+  larger.
+
 ## [0.4.0] - 2026-11-22
 
 The platform keeps accessd's and each controller's NATS creds file current

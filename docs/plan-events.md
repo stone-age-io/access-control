@@ -210,7 +210,7 @@ Body carries `{"status":"online"|"offline","lastSeen":...,"ts":...}`. This is th
 event that makes "a site just went to cached policy / default-deny" pageable, which
 is arguably the most operationally urgent thing the system can notice.
 
-`health.Monitor` needs a NATS publish handle; it already holds `*nats.Conn`.
+`liveness.Monitor` needs a NATS publish handle; it already holds `*nats.Conn`.
 
 ### 1.2 Arm/disarm
 

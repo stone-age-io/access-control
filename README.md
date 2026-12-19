@@ -76,7 +76,7 @@ contract between them.
 
 ## Try the Demo
 
-A fresh `accessd` has one door and one cardholder. That proves the decision
+A fresh `accessd` has two doors and one cardholder. That proves the decision
 function runs and not much else. One command fills it (with a config of your
 own; see the note under [Build and Run](#build-and-run)):
 

@@ -133,7 +133,7 @@ connect attempt, driver open) is short but not zero, and is part of every
 ### Door monitoring
 
 DPS (door-position) and REX inputs feed the controller's per-door state
-machine (`internal/controller/runtime.go`):
+machine (`internal/core/door.go`, driven by `internal/controller/runtime.go`):
 
 - A grant or REX press opens a **10 s** authorized-open window. A door-open
   inside it is normal passage and starts the held-open (DOTL) timer from the

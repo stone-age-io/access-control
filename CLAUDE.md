@@ -224,7 +224,7 @@ events collection (UI) ◄── internal/audit ◄── ACC_EVENTS JetStream �
   the GPIO driver, or the I2C/MCP23017 driver), and disarms the lot when the portal leaves. The controller boots **default-deny** (armed
   for nothing) instead of blocking or crashing when policy is slow/unreachable, and converges as policy arrives.
   It binds the policy KV **read-only** (`natsx.KVBucket`); accessd owns bucket creation.
-- **Door monitoring** (`internal/controller/runtime.go`) — a per-door state machine over DPS/REX inputs emits
+- **Door monitoring** (`internal/core/door.go`, driven by `internal/controller/runtime.go`) — a per-door state machine over DPS/REX inputs emits
   `evt.alarm` events (`type`: `forced`/`held`/`held_clear`/`no_entry`). A grant or REX opens a short
   authorized-open window (no `forced`) and arms the held-open (DOTL) timer. `no_entry` is the inverse of
   `forced` — the grant window closed with no door-open, i.e. "access granted, nobody came through", which
@@ -244,7 +244,7 @@ events collection (UI) ◄── internal/audit ◄── ACC_EVENTS JetStream �
   so everything it needed already existed as an aux input (controller binding, logical index, contact sense,
   floor-plan position, a UI, and a driver path that already delivers `InputAux` on both GPIO and I2C). Making it
   data **deleted an interface instead of adding an implementation**. Two traps: the `fire` case hangs off
-  `setAuxInput` *above* the rising-edge guard (the clear matters as much as the assert), and suppression is now
+  `core.Aux.Input` (behind `setAuxInput`) *above* the rising-edge guard (the clear matters as much as the assert), and suppression is now
   gated on `locations.fai_suppress` — that field was mirrored to KV and read by nobody, so the UI toggle did
   nothing. `held_clear` is exempt from suppression: a clear can't be a false alarm, and dropping it stranded an
   active held-open on the console with no later event to resolve it. **Hardware owns egress** — the fire panel's
@@ -271,7 +271,7 @@ events collection (UI) ◄── internal/audit ◄── ACC_EVENTS JetStream �
   area with nowhere central to dedupe. Events are emitted **per controller**, matching the shadow's own
   granularity, each naming its own box. The arm decision itself is **not** in `policy.Decide` (it's
   time/schedule-dependent operational state, like posture). Two trip paths share the fire-suppression gate and the
-  edge-triggered/no-latch shape of `forced`: an **aux input** trip (`runtime.setAuxInput` → `maybeIntrusionAlarm`,
+  edge-triggered/no-latch shape of `forced`: an **aux input** trip (`runtime.setAuxInput` → `core.Aux.Input`,
   by `point_type`), and a **portal** trip (`runtime.maybeForcedIntrusion` at the `forced` site — a member portal's
   unauthorized open while armed; a grant/REX open is normal passage and never trips). Entry-disarm is the inverse,
   and lives **centrally** (durable arm-state, area spans boxes): accessd's `internal/disarm` sink, not the
@@ -839,7 +839,7 @@ width whether it holds 2 fields or 9, so columns line up across cards. Tailwind 
   (`internal/logger`); Prometheus metrics (`internal/metrics`) when `metrics.enabled` is set (off by default):
   accessd serves `/metrics` and `/api/ready` on its PocketBase port through the kit's `pbx`, and the controller on a
   side port at `metrics.address` (`:2114` in the example `controller.yaml`). The NATS connection, service discovery,
-  the version, readiness and the SPA/branding routes come from `stone-age-io/kit` v0.1.0.
+  the version, readiness and the SPA/branding routes come from `stone-age-io/kit` v0.2.0 (`kit/pbx` v0.1.0).
 - **Fail-safe everywhere**: dangling references, malformed values, not-yet-synced records, parse errors — all
   resolve to deny or "keep previous value," never to a grant or a crash.
 - Decision **reason codes** (`policy.go`) are stable strings that flow verbatim into events and the UI — treat

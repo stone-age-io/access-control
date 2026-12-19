@@ -18,7 +18,7 @@ access group in the console and the next tap changes.
 
 ## Run it
 
-Four processes plus the scheduler, all on one NATS server and **one account**.
+Five processes plus the scheduler, all on one NATS server and **one account**.
 Both binaries load the example configs by default, which name a `credsFile` and
 a placeholder URL, so give them a config that points at your server first (see
 [Build and Run](../../README.md#build-and-run)).

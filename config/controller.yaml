@@ -53,7 +53,8 @@ logging:
   outputPath: stdout
 
 # ----------------------------------------------------------------------------
-# Metrics — distinct port from accessd so both can run on one host during dev.
+# Metrics — the controller's own side listener at address/path. accessd serves
+# its /metrics on its PocketBase port instead, so the two never collide.
 # ----------------------------------------------------------------------------
 metrics:
   enabled: true

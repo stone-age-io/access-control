@@ -213,11 +213,11 @@ records the lockdown ending as an `evt.state`.
 > A valid credential grant at a portal flagged `disarm_on_grant` durably
 > disarms that portal's area. It is a *cardholder* action (badging in), not an
 > operator API call. accessd's disarm sink (`internal/disarm`) writes the
-> `arm_override` and an `audit_logs` row attributed to the **credential +
+> `arm_override` and an `audit_logs` row attributed to the **cardholder +
 > portal** (`actor_email: entry-disarm`), not to an operator. An operator
-> remote `cmd.grant` carries no credential, so it never disarms. Neither does a
-> tap under `free_access` or `unlocked` posture. Those open without checking
-> the credential, so only an `allow_grant` disarms.
+> remote `cmd.grant` is decided `allow_command_grant`, so it never disarms.
+> Neither does a tap under `free_access` or `unlocked` posture. Those open
+> without checking the credential, so only an `allow_grant` disarms.
 
 ### Seeing a holder's badge (`/api/badge/preview`)
 
@@ -588,7 +588,7 @@ route in `request_url`:
 | alarm ack, area arm/disarm/arm-clear (`internal/commandapi`) | `events`, `areas` | `after` is the fields written |
 | badge unlock / arm / disarm / pulse | `portals`, `areas`, `aux_output` | **every attempt, denials included**; `record_id` is the target's *code*, `after.action` names it |
 | visitor mint · revoke, invite, badge preview, holder password change | `cardholders` | `after.action`; never the credential value or a password |
-| entry-disarm (`internal/disarm`) | `areas` | no request: `actor_email: entry-disarm`, a synthetic `request_url` of `/disarm/grant`, attributed to the credential + portal |
+| entry-disarm (`internal/disarm`) | `areas` | no request: `actor_email: entry-disarm`, a synthetic `request_url` of `/disarm/grant`, attributed to the cardholder + portal (`after.by_user`, `after.at_portal`) |
 
 The one-shot disarm release (clearing `areas.arm_override`) and the visitor
 credential sweep (marking `credentials.status` revoked) write no row.

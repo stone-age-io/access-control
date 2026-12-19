@@ -224,7 +224,5 @@ cd spike/wamr/run; go run . -wasm ../core-go.wasm -fixture ../fixture.txt; cd ..
 - **Records deleted while the board was offline.** A full re-sync should end by
   removing every key it did not deliver. The log can do that; the spike does
   not.
-- **Posture overrides, door state, effects.** The spike measures the two hot
-  paths, a full sync and a tap. The rest of the core is more of the same shape.
 - **AOT.** WAMR can compile the module for Xtensa ahead of time with `wamrc`.
   Measure the interpreter first. If it is fast enough, AOT is not needed.

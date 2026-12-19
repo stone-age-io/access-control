@@ -760,7 +760,7 @@ func (r *Runtime) alarmSuppressed(location, alarm string) bool {
 }
 
 // emitIntrusionAlarm emits an area intrusion alarm on
-// {app}.{location}.area.{area}.evt.alarm, unless the area's location fire input is
+// {app}.{location}.evt.area.{area}.alarm, unless the area's location fire input is
 // active (the same suppression gate as door alarms — egress/evacuation owns the
 // site). point is the aux input (or portal) code that tripped.
 func (r *Runtime) emitIntrusionAlarm(area, point string, at time.Time) {

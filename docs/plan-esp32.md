@@ -148,10 +148,10 @@ anything else. The shell, the store and the core stay as they are.
 
 ## Phase 2 — extract the pure core
 
-This is the real first step to parity, and it changes no behaviour. Today
-`internal/controller` mixes the rules with the I/O: `Runtime` (1,044 lines)
-holds the driver interfaces, a mutex, `time.Now()`, a ticker and `AfterFunc`
-timers, and `PolicyStore.apply` is tied to the KV watcher.
+This is the real first step to parity, and it changes no behaviour. Before it,
+`internal/controller` mixed the rules with the I/O: `Runtime` (1,044 lines)
+held the driver interfaces, a mutex, `time.Now()`, a ticker and `AfterFunc`
+timers, and `PolicyStore.apply` was tied to the KV watcher.
 
 Move the rules into a pure package (working name `internal/core`):
 

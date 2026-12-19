@@ -72,8 +72,9 @@ const (
 )
 
 // Config is the unified configuration. Each binary reads the sections it needs:
-// both read NATS/Logging/Metrics/Policy/Subjects; accessd also reads
-// Accessd/Events; access-controller also reads Controller.
+// both read NATS/Platform/Logging/Metrics/Policy/Status/Subjects; accessd also
+// reads Accessd/Events/Branding; access-controller also reads
+// Controller/Diagnostics.
 type Config struct {
 	NATS        NATSConfig        `json:"nats" yaml:"nats" mapstructure:"nats"`
 	Platform    PlatformConfig    `json:"platform" yaml:"platform" mapstructure:"platform"`
@@ -231,7 +232,7 @@ type CacheConfig struct {
 }
 
 // EventsConfig names the JetStream audit stream. Its subjects are derived from
-// the subjects root (the {root}.evt.> subtree), not configured here.
+// the subjects app token (the {app}.*.evt.> subtree), not configured here.
 type EventsConfig struct {
 	Stream string `json:"stream" yaml:"stream" mapstructure:"stream"`
 }
@@ -266,8 +267,9 @@ type AccessdConfig struct {
 	// HeartbeatInterval by a few intervals. Defaults to 45s.
 	ControllerOfflineAfter time.Duration `json:"controllerOfflineAfter" yaml:"controllerOfflineAfter" mapstructure:"controllerOfflineAfter"`
 	// AuditRetentionDays is how long control-plane audit rows (audit_logs, written
-	// by internal/changelog) are kept before a daily prune deletes them. Unset (0)
-	// defaults to 365; set a negative value to disable pruning (keep forever).
+	// by internal/changelog) are kept before a daily prune deletes them. Unset
+	// defaults to 365; an explicit 0 or a negative value disables pruning (keep
+	// forever).
 	AuditRetentionDays int `json:"auditRetentionDays" yaml:"auditRetentionDays" mapstructure:"auditRetentionDays"`
 	// EventRetentionDays is how long door-activity rows (events, the rebuildable
 	// projection of the ACC_EVENTS JetStream stream) are kept before a daily prune

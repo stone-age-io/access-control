@@ -25,7 +25,8 @@ type DecisionRecord struct {
 	Reason string    `json:"reason"`
 }
 
-// AlarmRecord is one recent emitted door alarm (forced/held/held_clear), retained
+// AlarmRecord is one recent emitted alarm (forced/held/held_clear/no_entry, or an
+// area intrusion), retained
 // for the diagnostics page so door wiring can be verified during install.
 type AlarmRecord struct {
 	At     time.Time `json:"at"`

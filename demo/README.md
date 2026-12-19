@@ -157,10 +157,10 @@ Its NATS connection must point at the same server and account as `accessd`,
 and be allowed to publish `acc.>`. Copy the file into rule-router's rules
 directory (for example `rules/scheduler/access-demo.yaml`).
 
-Every location code, portal code and credential value in it is one `seed.ps1`
-creates, so **seed first**. Otherwise the events reference records that do not
-exist. They still project (the `events` collection is a denormalized snapshot
-of text), but the UI links nowhere.
+Every location code and portal code in it is one `seed.ps1` creates, so
+**seed first**. Otherwise the events reference records that do not exist.
+They still project (the `events` collection is a denormalized snapshot of
+text), but the UI links nowhere.
 
 > [!NOTE]
 > **Alarms accumulate**

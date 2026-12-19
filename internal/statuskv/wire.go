@@ -121,7 +121,7 @@ type AuxOutputStatus struct {
 // OWN shadow (key area.<controller>.<code>), and the console aggregates them.
 //
 // Peers carries the FULL participant set (every controller code with a member
-// input in this area) so the console has a denominator: "armed" is true only when
+// input or portal in this area) so the console has a denominator: "armed" is true only when
 // every peer has reported armed — a peer that was offline at arm time and never
 // wrote a shadow is detectable as missing, rather than silently ignored. Every
 // participant computes the same Peers from the shared policy graph, so any one

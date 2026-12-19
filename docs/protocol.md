@@ -181,8 +181,8 @@ nats req acc.hq.cmd.ctrl.ctrl-hq-1.health ''
 ```
 
 The reply is the status page's `/status.json` report **without its recent
-decisions**: `identity`, `build`, `nats`, `policy`, `portals`, `fire`,
-`auxOutputs`, `auxInputs` and `alarms`. Each decision carries the raw
+decisions**: `generatedAt`, `identity`, `build`, `nats`, `policy`, `portals`,
+`fire`, `auxOutputs`, `auxInputs` and `alarms`. Each decision carries the raw
 credential value that was presented, and this reply goes to anyone the account
 lets publish on the subject. What a card did is in the events stream instead.
 Read `policy.state` first: `synced`, `cached` (on the offline snapshot) or
@@ -207,7 +207,7 @@ Both binaries register as NATS micro services, so `nats micro ls` (or any
 | Service | Metadata |
 | :--- | :--- |
 | `access-controller` | `code`, `location` (the controller's own) |
-| `accessd` | `host` (left out if the hostname cannot be read) |
+| `accessd` | `code` (`accessd.code`; registration is skipped while it is empty), `host` (left out if the hostname cannot be read) |
 
 - **Identity, plus one read-only endpoint.** accessd registers no endpoint.
   The controller registers one, [`health`](#controller-health). `$SRV.PING`,
@@ -437,7 +437,7 @@ audit and notify consumers:
 - The write is idempotent and skips an area that is already overridden to
   disarmed or can never be armed, so a redelivery is a harmless no-op and needs
   no dedup.
-- Each disarm writes its own `audit_logs` row attributed to the credential and
+- Each disarm writes its own `audit_logs` row attributed to the cardholder and
   portal.
 
 ### One-shot release
@@ -956,7 +956,8 @@ Each event subject maps to a row:
 | Column | Source |
 | :--- | :--- |
 | `location`, `type`, `portal`, `kind` | Parsed from the subject (`kind` ∈ `tap`/`state`/`alarm`/`fire`) |
-| `credential`, `user`, `allow`, `reason`, `ts` | The matching body fields (`cred` → `credential`). `user` is the cardholder id for a credential decision, or the issuing actor for a command grant (an operator email or `badge:<cardholderId>`) |
+| `user`, `allow`, `reason`, `ts` | The matching body fields. `user` is the cardholder id for a credential decision, or the issuing actor for a command grant (an operator email or `badge:<cardholderId>`) |
+| `credential` | No longer written: no event carries the credential value. Rows projected from earlier releases' `cred` keep it |
 | `user_name` | The cardholder's `name`, resolved from `user` **at projection time**. It is a snapshot, so a later rename or delete does not change who the event was about. Empty when `user` is not a cardholder id (no user, a command actor including `badge:<cardholderId>`, legacy rows); the UI falls back to `user` |
 | `source` | Tap body field: **what produced the tap**. `nats`/`osdp` (a reader) or `command`/`badge` (a remote act that never reached a reader). Empty on non-tap and legacy rows. See the warning below |
 | `acknowledged`, `ack_by`, `ack_at` | Operator acknowledgement, set with `POST /api/events/{id}/ack` (the `command` capability) |
@@ -995,10 +996,9 @@ exists for any of the newer shapes:
 
 A **denied badge remote unlock** is emitted by accessd as an ordinary `evt.tap`
 with `allow: false` and `source: badge`, so a person denied at a door produces
-an events row whether they tap a card or press the button. The body has no
-`cred` key, so the `credential` column is empty: the badge tier is
-identity-based, `user` carries `badge:<cardholderId>`, and it keeps credential
-values out of one more place. The badge routes also write an
+an events row whether they tap a card or press the button. Like every tap
+event it names no credential: the badge tier is identity-based, and `user`
+carries `badge:<cardholderId>`. The badge routes also write an
 `audit_logs` row, which records the API call, a different question.
 
 ---

@@ -99,7 +99,7 @@ command, though their hooks and crons only fire while serving:
   also carries the `users.permissions` escalation guard;
 - the `cardholders` auth-collection guards (`badgeapi.RegisterGuards`);
 - the `events` prune cron (`audit.RegisterPrune`);
-- the `demo-seed` command.
+- the `demo-seed` and `operator` commands.
 
 On `serve`, in this order:
 
@@ -107,7 +107,9 @@ On `serve`, in this order:
    and `GET /metrics` if `metrics.enabled`.
 2. The metrics collector.
 3. The NATS connection. accessd **fails fast**: if no server is reachable, the
-   connect returns an error and `serve` exits.
+   connect returns an error and `serve` exits. With `platform.url` set, it
+   first starts the platform credential keeper and waits up to 30 seconds for
+   a first creds file, and fails without one.
 4. `ACC_POLICY`, `ACC_STATUS` and `ACC_EVENTS`, created or updated.
 5. The KV mirror's hooks, then a full reconciliation of the policy graph.
 6. The four `ACC_EVENTS` durables and the reminder sweep: audit, notify,
@@ -135,7 +137,7 @@ are logged and skipped.
 | PocketBase admin | `/_` |
 | PocketBase REST API | `/api/` |
 | Branding overlay | `/branding/*` |
-| Readiness | `GET /api/ready` on the PocketBase listener, no login. Checks the database, accessd's collections, the schema version and the NATS connection, every 15 seconds; `503` only when one fails. The shared wire format is in Health & Metrics in platform-docs |
+| Readiness | `GET /api/ready` on the PocketBase listener, no login. Checks the database, accessd's collections, the schema version and the NATS connection (and, with `platform.url` set, the creds file and the platform, which only warns), every 15 seconds; `503` only when one fails. The shared wire format is in Health & Metrics in platform-docs |
 | Prometheus metrics | `GET /metrics` on the PocketBase listener, only when `metrics.enabled` is true. With `metrics.token` set it needs that token as a Bearer token or a Basic password. `metrics.address` and `metrics.path` are the controller's and accessd ignores them. See [Configuration Reference](configuration.md#4-metrics) |
 | Data directory | `accessd.dataDir`, default `./pb_data` (database and uploads) |
 
@@ -151,7 +153,7 @@ accessd is the only binary that creates these. Names come from config (see
 | :--- | :--- | :--- | :--- |
 | KV bucket | `ACC_POLICY` | Creates or updates; writes | The policy mirror. Controllers bind it read-only |
 | KV bucket | `ACC_STATUS` | Creates or updates; watches | The device shadow. Controllers write it |
-| JetStream stream | `ACC_EVENTS` | Creates or updates (file storage); consumes | Events, on `acc.*.evt.fire` and `acc.*.evt.>` |
+| JetStream stream | `ACC_EVENTS` | Creates or updates (file storage); consumes | Events, on `acc.*.evt.>` |
 
 The stream's subjects are derived from `subjects.app`, so `serve` rewrites them
 to match on every boot. accessd sets only the name, subjects and storage, and no
@@ -186,7 +188,9 @@ controller):
 
 The controller's series are registered too. `taps_dropped_total` and
 `controller_heartbeats_sent_total` show as `0`; `access_decisions_total` has
-labels and does not appear.
+labels and does not appear. With `platform.url` set, the credential keeper adds
+`creds_keeper_last_sync_timestamp_seconds`, `creds_keeper_sync_errors_total`
+and `creds_keeper_credential_changes_total`.
 
 ---
 
@@ -220,7 +224,7 @@ projection, and a redelivery to one never re-sends through another.
 
 | Durable | Starts from | Filter | Redelivery |
 | :--- | :--- | :--- | :--- |
-| `acc-audit` | The start of the stream (`DeliverAll`) | `acc.*.evt.fire`, `acc.*.evt.>` | Backs off 1s → 2min (about six minutes in total), then `Term` after nine deliveries |
+| `acc-audit` | The start of the stream (`DeliverAll`) | `acc.*.evt.>` | Backs off 1s → 2min (about six minutes in total), then `Term` after nine deliveries |
 | `acc-notify` | New messages (`DeliverNew`) | `acc.*.evt.*.*.alarm`, `acc.*.evt.fire`, `acc.*.evt.ctrl.*.state` | `Nak`; `MaxDeliver` 5, `AckWait` 30s |
 | `acc-webhook` | New messages (`DeliverNew`) | Same as notify | `Nak`; `MaxDeliver` 8, `AckWait` 60s, 10s request timeout |
 | `acc-disarm` | New messages (`DeliverNew`) | `acc.*.evt.*.*.tap` | `Nak`; `MaxDeliver` 5, `AckWait` 30s |

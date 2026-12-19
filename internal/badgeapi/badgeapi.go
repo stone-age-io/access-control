@@ -537,14 +537,13 @@ func (h *handler) publishGrant(snap *policysnapshot.Snapshot, portal *core.Recor
 // collections to answer. The audit_logs row this package also writes stays: it is
 // the record of an API call, which is a different question.
 //
-// `cred` is deliberately EMPTY. The badge tier is identity-based — the decision ran
+// It names no credential, like every tap event. The badge tier is identity-based — the decision ran
 // over whichever of the person's credentials might grant, and `user` carries who
-// they are, which is the forensically useful fact. It also keeps credential values
-// out of one more place. This mirrors the controller's command-grant event, which
+// they are, which is the forensically useful fact. This mirrors the controller's command-grant event, which
 // likewise names an actor and no credential.
 //
-// Downstream is safe by construction: the disarm sink requires an allow_grant with a
-// cred, and the notify sink only handles alarm/fire.
+// Downstream is safe by construction: the disarm sink requires reason allow_grant,
+// and the notify sink only handles alarm/fire.
 func (h *handler) publishDeny(snap *policysnapshot.Snapshot, portal *core.Record, portalCode, cardholderID, reason string) error {
 	locCode, ptype, err := h.portalAddr(snap, portal, portalCode)
 	if err != nil {

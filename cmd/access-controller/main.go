@@ -190,7 +190,7 @@ func main() {
 	// manager arms each as it appears in policy and disarms it when it leaves.
 	// Portal existence/bindings live in the system of record and can change after
 	// boot, so arming is watch-driven rather than resolved once at startup.
-	//   nats — simulated taps published to {app}.{loc}.{type}.{thing}.tap (dev).
+	//   nats — simulated taps published to {app}.{loc}.tap.{type}.{thing} (dev).
 	//   osdp — a real OSDP reader polled on the model's RS485 bus; all armed portals
 	//          share the one bus, addressed by each portal's reader_address.
 	//   both — NATS taps for every portal plus OSDP for portals that have a reader

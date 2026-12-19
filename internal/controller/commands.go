@@ -14,8 +14,8 @@ import (
 // CommandHandler subscribes to the control-plane inputs for a location over core
 // NATS and drives the Runtime:
 //
-//	{app}.{location}.{type}.{thing}.cmd.posture {posture, actor, reason, until?}
-//	{app}.{location}.{type}.{thing}.cmd.grant   {seconds, actor, reason}
+//	{app}.{location}.cmd.{type}.{thing}.posture {posture, actor, reason, until?}
+//	{app}.{location}.cmd.{type}.{thing}.grant   {seconds, actor, reason}
 //	{app}.{location}.evt.fire                   {active}
 //
 // posture installs/clears a runtime override (posture "clear" reverts to the

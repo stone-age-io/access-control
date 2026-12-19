@@ -13,7 +13,7 @@
 #   all three demo sites (hq / dc / east-office) regardless.
 #
 # WIRE CONTRACT (docs/protocol.md)
-#   tap   : acc.{loc}.evt.{type}.{thing}.tap   {"cred","user","allow","reason","ts","source"}
+#   tap   : acc.{loc}.evt.{type}.{thing}.tap   {"user","allow","reason","ts","source"}
 #   state : acc.{loc}.evt.{type}.{thing}.state {"posture","reason","ts"}
 #   alarm : acc.{loc}.evt.{type}.{thing}.alarm {"type","ts"}   (type: forced|held|held_clear|intrusion)
 #   area  : acc.{loc}.evt.area.{areacode}.alarm {"type":"intrusion","point","ts"}
@@ -23,7 +23,7 @@
 #
 # PREREQUISITES
 #   - Seed the demo data first:   demo/seed.ps1   (see demo/README.md)
-#     Every code and credential value below is one that script creates.
+#     Every code below is one that script creates.
 #   - Run the scheduler feature:  rule-router --config config/rule-scheduler.yaml
 #     (features.scheduler: true)
 #   - nats.urls must point at the SAME NATS server/account as accessd, and the
@@ -42,14 +42,10 @@
 #     The point of those sections is that each reason code and each alarm arrives
 #     at a known rate; speeding them up trades that for volume, and alarms
 #     accumulate unacknowledged besides.
-#   - NO `{@random.choice(...)}` ON THE CREDENTIALS HERE, and the reason is worth
-#     knowing before you copy the pattern from demo/rules/northwind-access.yaml,
-#     which does use it. Every payload in THIS file carries a `cred` AND a `user`
-#     that have to refer to the same person. Two independent random draws cannot
-#     guarantee that, so a choice on each would eventually publish one person's
-#     card under another person's name — in an event that looks like an audit
-#     record. The other file can randomise safely because it publishes only
-#     `{"cred": ...}` and lets the controller resolve the holder.
+#   - These are EVENTS, so they carry no credential value: the tap event names
+#     the cardholder by `user` only (docs/protocol.md). demo/rules/northwind-access.yaml
+#     randomises credentials because it publishes TAPS (`{"cred": ...}`) and lets
+#     the controller resolve the holder.
 #   - Alarms project as unacknowledged and ACCUMULATE until an operator acks them
 #     in the Alarm Console. Keep the scheduler running only as long as you want the
 #     trickle; raise the alarm intervals below if it gets noisy.
@@ -75,7 +71,7 @@
   action:
     nats:
       subject: "acc.hq.evt.door.lobby-main.tap"
-      payload: '{"cred":"CARD-001","user":"Alice Example","allow":true,"reason":"allow_grant","ts":"{@timestamp.iso}","source":"nats"}'
+      payload: '{"user":"Alice Example","allow":true,"reason":"allow_grant","ts":"{@timestamp.iso}","source":"nats"}'
 
 # HQ — Public Lobby (auto-unlocked during office hours → posture allow)
 - trigger:
@@ -85,7 +81,7 @@
   action:
     nats:
       subject: "acc.hq.evt.door.lobby-public.tap"
-      payload: '{"cred":"CARD-1005","user":"Emily Rodriguez","allow":true,"reason":"allow_posture_unlocked","ts":"{@timestamp.iso}","source":"nats"}'
+      payload: '{"user":"Emily Rodriguez","allow":true,"reason":"allow_posture_unlocked","ts":"{@timestamp.iso}","source":"nats"}'
 
 # East Coast Office — Lobby, weekday business hours (Eastern)
 - trigger:
@@ -95,7 +91,7 @@
   action:
     nats:
       subject: "acc.east-office.evt.door.east-lobby.tap"
-      payload: '{"cred":"CARD-1001","user":"Sarah Chen","allow":true,"reason":"allow_grant","ts":"{@timestamp.iso}","source":"nats"}'
+      payload: '{"user":"Sarah Chen","allow":true,"reason":"allow_grant","ts":"{@timestamp.iso}","source":"nats"}'
 
 # Distribution Center — pedestrian turnstile, extended hours Mon–Sat (Central)
 - trigger:
@@ -105,7 +101,7 @@
   action:
     nats:
       subject: "acc.dc.evt.turnstile.dc-turnstile.tap"
-      payload: '{"cred":"CARD-1006","user":"James Wilson","allow":true,"reason":"allow_grant","ts":"{@timestamp.iso}","source":"nats"}'
+      payload: '{"user":"James Wilson","allow":true,"reason":"allow_grant","ts":"{@timestamp.iso}","source":"nats"}'
 
 # Security patrol — HQ Server Room, 24/7 (security role has all-doors access)
 - trigger:
@@ -114,7 +110,7 @@
   action:
     nats:
       subject: "acc.hq.evt.door.hq-server-room.tap"
-      payload: '{"cred":"CARD-1002","user":"Marcus Johnson","allow":true,"reason":"allow_grant","ts":"{@timestamp.iso}","source":"nats"}'
+      payload: '{"user":"Marcus Johnson","allow":true,"reason":"allow_grant","ts":"{@timestamp.iso}","source":"nats"}'
 
 # Visitor pass at the East lobby, business hours (Eastern). The credential value is the
 # seeded live visitor pass — the one a visitor's QR actually carries, since a visitor
@@ -126,7 +122,7 @@
   action:
     nats:
       subject: "acc.east-office.evt.door.east-lobby.tap"
-      payload: '{"cred":"V-DEMOLIVE0001","user":"Dana Whitfield","allow":true,"reason":"allow_grant","ts":"{@timestamp.iso}","source":"nats"}'
+      payload: '{"user":"Dana Whitfield","allow":true,"reason":"allow_grant","ts":"{@timestamp.iso}","source":"nats"}'
 
 # -----------------------------------------------------------------------------
 # DENY taps — the security-interesting traffic
@@ -139,7 +135,7 @@
   action:
     nats:
       subject: "acc.east-office.evt.door.east-server-room.tap"
-      payload: '{"cred":"CARD-1007","user":"Olivia Martinez","allow":false,"reason":"deny_no_access","ts":"{@timestamp.iso}","source":"nats"}'
+      payload: '{"user":"Olivia Martinez","allow":false,"reason":"deny_no_access","ts":"{@timestamp.iso}","source":"nats"}'
 
 # Unknown card presented at the DC turnstile
 - trigger:
@@ -148,7 +144,7 @@
   action:
     nats:
       subject: "acc.dc.evt.turnstile.dc-turnstile.tap"
-      payload: '{"cred":"CARD-9999","user":"","allow":false,"reason":"deny_unknown_credential","ts":"{@timestamp.iso}","source":"nats"}'
+      payload: '{"user":"","allow":false,"reason":"deny_unknown_credential","ts":"{@timestamp.iso}","source":"nats"}'
 
 # Cleaning contractor outside their Tue/Thu window
 - trigger:
@@ -157,7 +153,7 @@
   action:
     nats:
       subject: "acc.hq.evt.door.lobby-main.tap"
-      payload: '{"cred":"CARD-2001","user":"Night Owl Cleaning","allow":false,"reason":"deny_schedule_closed","ts":"{@timestamp.iso}","source":"nats"}'
+      payload: '{"user":"Night Owl Cleaning","allow":false,"reason":"deny_schedule_closed","ts":"{@timestamp.iso}","source":"nats"}'
 
 # Expired visitor pass presented at the East lobby. The edge enforces the credential's
 # valid_until itself, offline included, so this denies whether or not the housekeeping
@@ -168,7 +164,7 @@
   action:
     nats:
       subject: "acc.east-office.evt.door.east-lobby.tap"
-      payload: '{"cred":"V-DEMOEXPIRED1","user":"Ibrahim Osei","allow":false,"reason":"deny_expired","ts":"{@timestamp.iso}","source":"nats"}'
+      payload: '{"user":"Ibrahim Osei","allow":false,"reason":"deny_expired","ts":"{@timestamp.iso}","source":"nats"}'
 
 # Suspended cardholder badges at the HQ lobby. deny_revoked is correct and not a typo:
 # policy.Decide emits it for a suspended CARDHOLDER as well as a revoked credential
@@ -179,7 +175,7 @@
   action:
     nats:
       subject: "acc.hq.evt.door.lobby-main.tap"
-      payload: '{"cred":"CARD-1012","user":"Tom Burns","allow":false,"reason":"deny_revoked","ts":"{@timestamp.iso}","source":"nats"}'
+      payload: '{"user":"Tom Burns","allow":false,"reason":"deny_revoked","ts":"{@timestamp.iso}","source":"nats"}'
 
 # -----------------------------------------------------------------------------
 # STATE — scheduled posture transitions (East lobby auto-unlock)
