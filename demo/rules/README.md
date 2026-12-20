@@ -1,5 +1,9 @@
 # Live demo activity (rule-router)
 
+The platform's [`demo/env/`](https://github.com/stone-age-io/platform/tree/main/demo/env) does every step on this page, on one
+Linux box, with the platform's own demo. This page says what those steps are
+and why. Where the two disagree, the script is right: it runs every night.
+
 [`northwind-access.yaml`](northwind-access.yaml) keeps the `accessd demo-seed`
 estate moving: badge taps at all ten portals across the three sites, operator
 door-pops, a nightly gate lockdown, yard lighting, the dock horn and the weekly
@@ -51,10 +55,14 @@ The defaults are already right for a demo: `controller.driver: mock` (no I/O)
 and `controller.reader: nats` (taps arrive over NATS). Then:
 
 ```bash
-rule-router --config config/rule-scheduler.yaml --rules demo/rules
+rule-router --config ../rule-router/config/rule-scheduler.yaml --rules demo/rules
 ```
 
-`features.scheduler: true` is the only feature this file needs.
+`config/rule-scheduler.yaml` is rule-router's own example config, from
+[its repository](https://github.com/skeeeon/rule-router/blob/main/config/rule-scheduler.yaml);
+the path above assumes a rule-router checkout beside this one. Point its
+`nats` block at your server as above. `features.scheduler: true` is the only
+feature this file needs.
 
 ## Credentials — where the join actually pays off
 

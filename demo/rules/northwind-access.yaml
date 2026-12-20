@@ -25,8 +25,9 @@
 #        SA_CONTROLLER_CODE=ctrl-kc-office-1 SA_CONTROLLER_LOCATION=KC-OFFICE ./access-controller
 #        SA_CONTROLLER_CODE=ctrl-sgf-xd2-1   SA_CONTROLLER_LOCATION=SGF-XD2   ./access-controller
 #      Defaults are already right for a demo: driver `mock`, reader `nats`.
-#   4. Run the scheduler:
-#        rule-router --config config/rule-scheduler.yaml --rules demo/rules
+#   4. Run the scheduler, with rule-router's own example config from a
+#      rule-router checkout beside this one:
+#        rule-router --config ../rule-router/config/rule-scheduler.yaml --rules demo/rules
 #
 #   All four processes plus rule-router must share one NATS server AND one
 #   account, and rule-router's identity needs publish on `acc.>`.

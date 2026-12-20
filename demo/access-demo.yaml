@@ -24,8 +24,9 @@
 # PREREQUISITES
 #   - Seed the demo data first:   demo/seed.ps1   (see demo/README.md)
 #     Every code below is one that script creates.
-#   - Run the scheduler feature:  rule-router --config config/rule-scheduler.yaml
-#     (features.scheduler: true)
+#   - Run the scheduler feature with rule-router's own example config
+#     (features.scheduler: true), from a rule-router checkout beside this one:
+#       rule-router --config ../rule-router/config/rule-scheduler.yaml
 #   - nats.urls must point at the SAME NATS server/account as accessd, and the
 #     scheduler's credentials must be allowed to publish `acc.>`.
 #   - publish.mode: jetstream is correct here (every subject below is captured by

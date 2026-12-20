@@ -1,5 +1,11 @@
 # Demo Data
 
+The platform's [`demo/env/`](https://github.com/stone-age-io/platform/tree/main/demo/env) runs this demo on one Linux box, with
+the platform's own: the built-in seed, the four controllers, the rules in
+`rules/` and history. This page says what those steps are and why. Where the
+two disagree, the script is right: it runs every night. `seed.ps1` and
+`access-demo.yaml` are not part of it.
+
 This page covers the demo data and tooling for `accessd`: the built-in
 `demo-seed`, the rule-router rules that keep it busy, keeping the events in
 the history service, and the older PowerShell seed and simulator. For building and
@@ -150,10 +156,11 @@ needs to be running**. The always-on audit consumer in `accessd` projects the
 messages into `events` by the same path a real controller's events take.
 
 ```bash
-rule-router --config config/rule-scheduler.yaml   # features.scheduler: true
+rule-router --config ../rule-router/config/rule-scheduler.yaml   # features.scheduler: true
 ```
 
-Its NATS connection must point at the same server and account as `accessd`,
+That config is rule-router's own example, from a rule-router checkout beside
+this one. Its NATS connection must point at the same server and account as `accessd`,
 and be allowed to publish `acc.>`. Copy the file into rule-router's rules
 directory (for example `rules/scheduler/access-demo.yaml`).
 
