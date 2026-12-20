@@ -3,7 +3,7 @@
 The platform's [`demo/env/`](https://github.com/stone-age-io/platform/tree/main/demo/env) runs this demo on one Linux box, with
 the platform's own: the built-in seed, the four controllers, the rules in
 `rules/` and history. This page says what those steps are and why. Where the
-two disagree, the script is right: it runs every night. `seed.ps1` and
+two disagree, the script is right: it runs on every push to the platform. `seed.ps1` and
 `access-demo.yaml` are not part of it.
 
 This page covers the demo data and tooling for `accessd`: the built-in

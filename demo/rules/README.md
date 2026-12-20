@@ -2,7 +2,8 @@
 
 The platform's [`demo/env/`](https://github.com/stone-age-io/platform/tree/main/demo/env) does every step on this page, on one
 Linux box, with the platform's own demo. This page says what those steps are
-and why. Where the two disagree, the script is right: it runs every night.
+and why. Where the two disagree, the script is right: it runs on every push to
+the platform.
 
 [`northwind-access.yaml`](northwind-access.yaml) keeps the `accessd demo-seed`
 estate moving: badge taps at all ten portals across the three sites, operator
