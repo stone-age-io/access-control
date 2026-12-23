@@ -12,6 +12,11 @@ record for that period, and this file starts where the versioned releases do.
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-23
+
+A security release: PocketBase v0.43.3. Upgrade every accessd deployment.
+Nothing to change in its config.
+
 ### Security
 
 - **PocketBase v0.43.3** (from v0.41.1). v0.43.2 fixes a security issue in how
@@ -403,7 +408,8 @@ Also found in that audit:
 - **A database created before 2026-07-26**, when `cardholders` became an auth
   collection, cannot migrate onto this schema. Start from a fresh `pb_data`.
 
-[Unreleased]: https://github.com/stone-age-io/access-control/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/stone-age-io/access-control/compare/v0.6.1...HEAD
+[0.6.1]: https://github.com/stone-age-io/access-control/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/stone-age-io/access-control/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/stone-age-io/access-control/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/stone-age-io/access-control/compare/v0.3.0...v0.4.0
