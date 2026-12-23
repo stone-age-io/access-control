@@ -12,6 +12,12 @@ record for that period, and this file starts where the versioned releases do.
 
 ## [Unreleased]
 
+### Security
+
+- **PocketBase v0.43.3** (from v0.41.1). v0.43.2 fixes a security issue in how
+  it handles files, and location maps and cardholder photos are stored through it.
+  Nothing changes in config.
+
 ## [0.6.0] - 2026-12-19
 
 **Breaking** for an organization that already runs accessd, which recreates
