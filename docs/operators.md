@@ -71,6 +71,8 @@ A group is `{portals, areas, aux_outputs}` under **one schedule**, plus
 `area_rights`. The three relations are independent, so an area-only group is
 one with no portals.
 
+![An access group: its schedule, its portals, and its areas with the arm and disarm rights](images/access-group.png)
+
 **Arm and disarm are separate rights**, because disarming turns intrusion
 detection off. `area_rights` is a two-value multi-select, and an **empty list
 grants neither**. Closing staff who lock up can hold `arm` alone. The form
@@ -84,6 +86,8 @@ this case.
 A holder acting on any of it remotely also needs the per-record remote opt-in
 (see [§6](#6-the-badge-tier)). At a keypad or reader, the group grant is the
 whole story.
+
+![A cardholder: the credentials they hold, and the portals their roles give them](images/cardholder.png)
 
 ### Cardholder photos
 
@@ -277,6 +281,8 @@ stone-access has more than one auth collection:
   tier**. A cardholder with `badge_login` set and status `active` can sign in
   to view their own badge and, where permitted, act remotely (unlock a door,
   arm an area, pulse an output).
+
+![The badge on a phone: the identity code, the portals the holder can unlock, and the areas they can arm](images/badge.png)
 
 A cardholder is not an operator. The record holds no `permissions` field and
 must never read the policy graph. One row is both the thing a holder
