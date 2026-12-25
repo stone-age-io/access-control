@@ -17,6 +17,9 @@ record for that period, and this file starts where the versioned releases do.
 - **`demo-seed` no longer writes events in the future.** A seeded tap or alarm
   could be dated later on the same day, so it stayed above every live event and
   the console showed it as "in about 2 hours".
+- **Seeded alarms carry their type.** The **Forced** and **Held** tiles of the
+  Alarm Console read 0 beside the open demo alarms, and the rows did not say
+  which kind they were.
 
 ## [0.8.0] - 2026-12-25
 

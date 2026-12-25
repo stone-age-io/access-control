@@ -220,7 +220,8 @@ func (s *seeder) seedEvents() error {
 			"ts":           ts.Format(time.RFC3339),
 			"acknowledged": a.Acked,
 			"payload": map[string]any{
-				"alarm": a.Kind, "detail": a.Detail, "seeded": true,
+				// "type" is the key a live alarm uses, and the console groups by it.
+				"type": a.Kind, "detail": a.Detail, "seeded": true,
 			},
 		}
 		if a.Acked {

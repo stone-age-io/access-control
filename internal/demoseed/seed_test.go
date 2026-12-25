@@ -565,6 +565,31 @@ func TestNoSeededEventIsInTheFuture(t *testing.T) {
 	}
 }
 
+// The Alarm Console counts and labels alarms by payload.type, as a live alarm
+// carries it. Without it the Forced and Held tiles read 0 beside open alarms.
+func TestSeededAlarmsCarryTheirType(t *testing.T) {
+	app := seedOnce(t)
+
+	alarms, err := app.FindAllRecords("events", dbx.HashExp{"kind": "alarm"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(alarms) == 0 {
+		t.Fatal("no alarm events")
+	}
+	for _, e := range alarms {
+		var payload struct {
+			Type string `json:"type"`
+		}
+		if err := e.UnmarshalJSONField("payload", &payload); err != nil {
+			t.Fatal(err)
+		}
+		if payload.Type != "forced" && payload.Type != "held" {
+			t.Errorf("alarm at %s has payload type %q", e.GetString("portal"), payload.Type)
+		}
+	}
+}
+
 // Every event names a portal and location that actually exist. A dangling name
 // renders as a row pointing at nothing.
 func TestEventsReferenceRealPortals(t *testing.T) {
