@@ -23,6 +23,8 @@ not.
 > held-open, granted-but-no-entry) and controller heartbeat and health are
 > implemented.
 
+![The accessd overview: alarms, controllers and recent badge taps](docs/images/overview.png)
+
 ---
 
 ## Two Binaries
@@ -213,6 +215,8 @@ monitor, operator management, and the control-plane audit log. The UI is
 compiled into `internal/webui/public` and **`//go:embed`-ed into the accessd
 binary**. There is no `pb_public` directory to ship; the binary is
 self-contained.
+
+![The Live View map of the demo sites](docs/images/live-view.png)
 
 This is the only management UI. A controller's own `/status` page is a
 read-only view of one box for field troubleshooting, and it changes nothing.
