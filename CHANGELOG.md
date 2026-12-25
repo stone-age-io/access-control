@@ -12,6 +12,12 @@ record for that period, and this file starts where the versioned releases do.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`demo-seed` no longer writes events in the future.** A seeded tap or alarm
+  could be dated later on the same day, so it stayed above every live event and
+  the console showed it as "in about 2 hours".
+
 ## [0.8.0] - 2026-12-25
 
 **Before you import with this version**, rename a `role` column that holds

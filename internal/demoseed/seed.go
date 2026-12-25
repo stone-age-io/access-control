@@ -229,11 +229,17 @@ func (s *seeder) idsFor(m map[string]string, kind string, codes []string) ([]str
 }
 
 // at returns a timestamp `days` from now at a plausible hour, jittered so a
-// generated batch does not stack on one minute.
+// generated batch does not stack on one minute. An hour that today has not
+// reached yet is moved to yesterday: this is history, so nothing in it may be
+// later than now.
 func (s *seeder) at(days int, loHour, hiHour int) time.Time {
 	d := s.now.AddDate(0, 0, days)
 	h := loHour + s.rng.Intn(hiHour-loHour+1)
-	return time.Date(d.Year(), d.Month(), d.Day(), h, s.rng.Intn(60), s.rng.Intn(60), 0, time.UTC)
+	ts := time.Date(d.Year(), d.Month(), d.Day(), h, s.rng.Intn(60), s.rng.Intn(60), 0, time.UTC)
+	if ts.After(s.now) {
+		ts = ts.AddDate(0, 0, -1)
+	}
+	return ts
 }
 
 // ------------------------------------------------------------ holiday calendars

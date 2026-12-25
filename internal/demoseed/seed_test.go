@@ -547,6 +547,24 @@ func TestSeededEventsCarryNoCredential(t *testing.T) {
 	}
 }
 
+// The history is in the past. An event dated later today sorts above every live
+// one, and the console shows it as "in about 2 hours".
+func TestNoSeededEventIsInTheFuture(t *testing.T) {
+	app := seedOnce(t)
+
+	events, err := app.FindAllRecords("events")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range events {
+		for _, field := range []string{"ts", "ack_at"} {
+			if at := e.GetDateTime(field).Time(); at.After(testNow) {
+				t.Errorf("%s event at %s has %s %s, after the seed ran", e.GetString("kind"), e.GetString("portal"), field, at)
+			}
+		}
+	}
+}
+
 // Every event names a portal and location that actually exist. A dangling name
 // renders as a row pointing at nothing.
 func TestEventsReferenceRealPortals(t *testing.T) {
