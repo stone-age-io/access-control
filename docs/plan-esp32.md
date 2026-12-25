@@ -261,6 +261,13 @@ events, or effects into hardware or network:
 - **The store:** the spike's log, plus the cache freshness stamp and age limit,
   and compaction when idle, a step at a time.
 - **Timers:** the core asks for a wake-up time; the shell sets one.
+- **The collector, when it is quiet.** A collection stops the module for about
+  1 s, and comes by itself every several hundred taps, when memory fills. So the
+  main loop waits up to 5 s for its next event. If none comes, and it has
+  handled 100 or more since the last collection, it runs one (a `gc` export, to
+  add). The count keeps it from running after every tap. A rush with no quiet
+  gap still collects when it must, as now. Both numbers are guesses to tune in
+  Phase 6. No schedule, and nothing that knows about doors.
 - **The clock:** read the DS3231 at boot, set it from SNTP (see the open
   decision above).
 - **The screen:** a 128x64 SSD1306, for the installer standing at the panel.
