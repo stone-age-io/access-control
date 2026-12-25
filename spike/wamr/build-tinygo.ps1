@@ -41,7 +41,10 @@ Push-Location $tmp
 try {
     # -gc=precise: half the live heap of the default conservative collector, at
     # 2-3x the cost per put. Memory is what runs out on the board.
-    tinygo build -o $out -target=wasm-unknown -no-debug -gc=precise ./spike/wamr/wasm
+    # 4 MB from the start: room for the second index a compaction builds.
+    # Growing later would need the old and new memory at once, and the board's
+    # PSRAM has no room for both.
+    tinygo build -o $out -target=wasm-unknown -no-debug -gc=precise "-ldflags=-extldflags=--initial-memory=4194304" ./spike/wamr/wasm
     if ($LASTEXITCODE -ne 0) { throw "tinygo build failed" }
 } finally {
     Pop-Location

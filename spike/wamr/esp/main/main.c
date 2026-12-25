@@ -24,6 +24,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
+#include <pthread.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -40,6 +41,14 @@
 #include "wasm_export.h"
 
 static const char *TAG = "spike";
+
+#ifndef SPIKE_KEEP
+#define SPIKE_KEEP 0
+#endif
+
+// How many checks to skip for each one run. A kept store is for timing boots,
+// so it samples; the full run does every one.
+#define CHECK_EVERY (SPIKE_KEEP ? 20 : 1)
 
 extern const uint8_t wasm_start[] asm("_binary_core_wasm_start");
 extern const uint8_t wasm_end[] asm("_binary_core_wasm_end");
@@ -117,12 +126,12 @@ static bool file_sync(int id)
     return true;
 }
 
-// store_open formats the partition, so every run measures a sync from empty,
-// mounts it, and opens the files.
+// store_open formats the partition, so every run measures a sync from empty
+// (unless SPIKE_KEEP), mounts it, and opens the files.
 static bool store_open(void)
 {
     int64_t t = esp_timer_get_time();
-    esp_err_t err = esp_littlefs_format(STORE_LABEL);
+    esp_err_t err = SPIKE_KEEP ? ESP_OK : esp_littlefs_format(STORE_LABEL);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "format: %s", esp_err_to_name(err));
         return false;
@@ -139,7 +148,8 @@ static bool store_open(void)
     if (!files_open()) {
         return false;
     }
-    ESP_LOGI(TAG, "store formatted and mounted in %lld ms", (esp_timer_get_time() - t) / 1000);
+    ESP_LOGI(TAG, "store %s in %lld ms", SPIKE_KEEP ? "mounted" : "formatted and mounted",
+             (esp_timer_get_time() - t) / 1000);
     return true;
 }
 
@@ -161,6 +171,10 @@ static int32_t imp_file_size(wasm_exec_env_t e, int32_t id)
     return id == 0 || id == 1 ? files[id].len : -1;
 }
 
+// What file_read has cost since boot() last cleared it.
+static int reads;
+static int64_t read_us;
+
 static int32_t imp_file_read(wasm_exec_env_t e, int32_t id, int32_t off, uint8_t *dst, int32_t n)
 {
     (void)e;
@@ -170,7 +184,10 @@ static int32_t imp_file_read(wasm_exec_env_t e, int32_t id, int32_t off, uint8_t
     if (off < 0 || off >= files[id].len) {
         return 0;
     }
+    int64_t t = esp_timer_get_time();
     ssize_t got = pread(files[id].fd, dst, n, off);
+    read_us += esp_timer_get_time() - t;
+    reads++;
     return got < 0 ? -1 : (int32_t)got;
 }
 
@@ -227,7 +244,7 @@ static NativeSymbol natives[] = {
 static wasm_module_t mod;
 static wasm_module_inst_t inst;
 static wasm_exec_env_t env;
-static wasm_function_inst_t fn_apply, fn_decide, fn_heap_bytes, fn_log_dead, fn_compact, fn_event, fn_events_reset;
+static wasm_function_inst_t fn_apply, fn_decide, fn_heap_bytes, fn_log_dead, fn_compact, fn_compact_step, fn_event, fn_events_reset;
 static uint32_t buf_app; // the shared buffer, as an address in linear memory
 static uint32_t buf_size;
 
@@ -262,16 +279,27 @@ static bool copy_in(const char *a, size_t alen, const char *b, size_t blen)
     return true;
 }
 
+static void *psram_malloc(unsigned int size)
+{
+    return heap_caps_malloc(size, MALLOC_CAP_SPIRAM);
+}
+
+static void *psram_realloc(void *p, unsigned int size)
+{
+    return heap_caps_realloc(p, size, MALLOC_CAP_SPIRAM);
+}
+
 // load starts the runtime and loads the module, once.
 static bool load(void)
 {
     RuntimeInitArgs init;
     memset(&init, 0, sizeof(init));
-    // Plain malloc. With CONFIG_SPIRAM_USE_MALLOC, anything above 16 KB lands
-    // in PSRAM, linear memory included. The run reports whether it did.
+    // Everything WAMR allocates goes in PSRAM. Loading the module makes
+    // thousands of small allocations, and plain malloc puts those in internal
+    // RAM until none is left for the network stack.
     init.mem_alloc_type = Alloc_With_Allocator;
-    init.mem_alloc_option.allocator.malloc_func = (void *)malloc;
-    init.mem_alloc_option.allocator.realloc_func = (void *)realloc;
+    init.mem_alloc_option.allocator.malloc_func = (void *)psram_malloc;
+    init.mem_alloc_option.allocator.realloc_func = (void *)psram_realloc;
     init.mem_alloc_option.allocator.free_func = (void *)free;
     if (!wasm_runtime_full_init(&init)) {
         ESP_LOGE(TAG, "wasm_runtime_full_init failed");
@@ -300,6 +328,7 @@ static bool load(void)
     }
     ESP_LOGI(TAG, "module: %" PRIu32 " KB, loaded in %lld ms", size / 1024,
              (esp_timer_get_time() - t) / 1000);
+    log_heap("loaded");
     return true;
 }
 
@@ -333,9 +362,10 @@ static bool boot(const char *name)
     fn_heap_bytes = wasm_runtime_lookup_function(inst, "heap_bytes");
     fn_log_dead = wasm_runtime_lookup_function(inst, "log_dead");
     fn_compact = wasm_runtime_lookup_function(inst, "compact");
+    fn_compact_step = wasm_runtime_lookup_function(inst, "compact_step");
     fn_event = wasm_runtime_lookup_function(inst, "event");
     fn_events_reset = wasm_runtime_lookup_function(inst, "events_reset");
-    if (!fn_buf_ptr || !fn_buf_size || !fn_open || !fn_apply || !fn_decide || !fn_heap_bytes || !fn_log_dead || !fn_compact
+    if (!fn_buf_ptr || !fn_buf_size || !fn_open || !fn_apply || !fn_decide || !fn_heap_bytes || !fn_log_dead || !fn_compact || !fn_compact_step
         || !fn_event || !fn_events_reset) {
         ESP_LOGE(TAG, "the module is missing an export");
         return false;
@@ -350,6 +380,8 @@ static bool boot(const char *name)
     buf_size = argv[0];
 
     int32_t before = files[0].len;
+    reads = 0;
+    read_us = 0;
     int64_t t = esp_timer_get_time();
     if (!call(fn_open, 0, argv) || (int32_t)argv[0] < 0) {
         ESP_LOGE(TAG, "open: the log cannot be read");
@@ -358,6 +390,7 @@ static bool boot(const char *name)
     ESP_LOGI(TAG, "%s boot: opened a %" PRId32 " KB log in %lld ms: %" PRId32 " keys, cut %" PRId32
                   " bytes of torn tail",
              name, before / 1024, (esp_timer_get_time() - t) / 1000, (int32_t)argv[0], before - files[0].len);
+    ESP_LOGI(TAG, "%s boot: %d file reads took %lld ms of that", name, reads, read_us / 1000);
     return true;
 }
 
@@ -396,11 +429,14 @@ static const char *next_line(const char **p, const char **eol)
     return line;
 }
 
-// yield_sometimes lets the idle task run, so the watchdog stays fed.
-static void yield_sometimes(int n)
+// yield_sometimes lets the idle task run about once a second, so the watchdog
+// stays fed however slow a call is, at a cost of 1% of the time measured.
+static void yield_sometimes(void)
 {
-    if (n % 200 == 0) {
+    static int64_t last;
+    if (esp_timer_get_time() - last > 1000000) {
         vTaskDelay(1);
+        last = esp_timer_get_time();
     }
 }
 
@@ -412,7 +448,7 @@ static bool put_pass(const char *pass, bool add_space)
     const char *end = (const char *)fixture_end;
     int n = 0, written = 0, unchanged = 0, removed = 0, refused = 0, failed = 0;
     int32_t before = files[0].len;
-    int64_t t = esp_timer_get_time();
+    int64_t t = esp_timer_get_time(), progress = t;
 
     while (p < end) {
         const char *eol;
@@ -451,8 +487,10 @@ static bool put_pass(const char *pass, bool add_space)
             ESP_LOGE(TAG, "log write failed: %.*s", (int)klen, key);
             break;
         }
-        yield_sometimes(++n);
-        if (n % 5000 == 0) {
+        n++;
+        yield_sometimes();
+        if (esp_timer_get_time() - progress > 10000000) {
+            progress = esp_timer_get_time();
             ESP_LOGI(TAG, "%s: %d puts", pass, n);
         }
     }
@@ -519,7 +557,8 @@ static bool event_pass(void)
             ESP_LOGE(TAG, "MISMATCH event %.*s: got %.*s, want %.*s", (int)elen, event, (int)got,
                      (const char *)buf(), (int)wlen, want);
         }
-        yield_sometimes(++n);
+        n++;
+        yield_sometimes();
     }
 
     ESP_LOGI(TAG, "events: %d (%d mismatched), %lld us each, worst %lld us", n, mismatched,
@@ -527,54 +566,75 @@ static bool event_pass(void)
     return mismatched == 0 && n > 0;
 }
 
-// check_pass runs every check line and compares the reason, then plays the
-// event lines.
+// next_check finds the next check line at or after *p, moves *p past it, and
+// sets *fields and *eol to what follows "check". False at the fixture's end.
+static bool next_check(const char **p, const char **fields, const char **eol)
+{
+    while (*p < (const char *)fixture_end) {
+        const char *q = next_line(p, eol);
+        size_t len;
+        const char *kind = field(&q, *eol, &len);
+        if (len == 5 && memcmp(kind, "check", 5) == 0) {
+            *fields = q;
+            return true;
+        }
+    }
+    return false;
+}
+
+// check_line decides one check line's tap, and compares the reason. *us is
+// how long the decide took.
+static bool check_line(const char *q, const char *eol, int64_t *us)
+{
+    size_t clen, plen, ulen, wlen;
+    const char *cred = field(&q, eol, &clen);
+    const char *portal = field(&q, eol, &plen);
+    const char *u = field(&q, eol, &ulen);
+    const char *want = field(&q, eol, &wlen);
+    char num[24];
+    snprintf(num, sizeof(num), "%.*s", (int)ulen, u);
+    int64_t at = strtoll(num, NULL, 10);
+
+    if (!copy_in(cred, clen, portal, plen)) {
+        return false;
+    }
+    uint32_t argv[4] = {clen, plen};
+    memcpy(&argv[2], &at, sizeof(at)); // an i64 takes two cells
+    int64_t t = esp_timer_get_time();
+    if (!call(fn_decide, 4, argv)) {
+        return false;
+    }
+    *us = esp_timer_get_time() - t;
+    uint32_t got = argv[0];
+    if (got != wlen || memcmp(buf(), want, got) != 0) {
+        ESP_LOGE(TAG, "MISMATCH %.*s at %.*s: got %.*s, want %.*s", (int)clen, cred, (int)plen, portal,
+                 (int)got, (const char *)buf(), (int)wlen, want);
+        return false;
+    }
+    return true;
+}
+
+// check_pass runs every check line, then plays the event lines.
 static bool check_pass(void)
 {
-    const char *p = (const char *)fixture_start;
-    const char *end = (const char *)fixture_end;
-    int n = 0, mismatched = 0;
+    const char *p = (const char *)fixture_start, *q, *eol;
+    int n = 0, mismatched = 0, seen = 0;
     int64_t us = 0, worst = 0;
 
-    while (p < end) {
-        const char *eol;
-        const char *q = next_line(&p, &eol);
-        size_t kind_len, clen, plen, ulen, wlen;
-        const char *kind = field(&q, eol, &kind_len);
-        if (kind_len != 5 || memcmp(kind, "check", 5) != 0) {
+    while (next_check(&p, &q, &eol)) {
+        if (seen++ % CHECK_EVERY != 0) {
             continue;
         }
-        const char *cred = field(&q, eol, &clen);
-        const char *portal = field(&q, eol, &plen);
-        const char *u = field(&q, eol, &ulen);
-        const char *want = field(&q, eol, &wlen);
-        char num[24];
-        snprintf(num, sizeof(num), "%.*s", (int)ulen, u);
-        int64_t at = strtoll(num, NULL, 10);
-
-        if (!copy_in(cred, clen, portal, plen)) {
-            return false;
+        int64_t d = 0;
+        if (!check_line(q, eol, &d)) {
+            mismatched++;
         }
-        uint32_t argv[4] = {clen, plen};
-        memcpy(&argv[2], &at, sizeof(at)); // an i64 takes two cells
-        int64_t t = esp_timer_get_time();
-        if (!call(fn_decide, 4, argv)) {
-            return false;
-        }
-        int64_t d = esp_timer_get_time() - t;
         us += d;
         if (d > worst) {
             worst = d;
         }
-        uint32_t got = argv[0];
-        if (got != wlen || memcmp(buf(), want, got) != 0) {
-            mismatched++;
-            if (mismatched <= 10) {
-                ESP_LOGE(TAG, "MISMATCH %.*s at %.*s: got %.*s, want %.*s", (int)clen, cred, (int)plen,
-                         portal, (int)got, (const char *)buf(), (int)wlen, want);
-            }
-        }
-        yield_sometimes(++n);
+        n++;
+        yield_sometimes();
     }
 
     ESP_LOGI(TAG, "checks: %d (%d mismatched), %lld us each, worst %lld us", n, mismatched,
@@ -582,20 +642,63 @@ static bool check_pass(void)
     return event_pass() && mismatched == 0 && n > 0;
 }
 
-// compact has the module compact the log, if it judges it worth it.
-static bool compact(void)
+// How many records each step of a compaction covers. A tap can wait for one
+// step, so keep it small.
+#define COMPACT_RECORDS 16
+
+// compact has the module compact the log, if it judges it worth it, or always
+// with force. It runs a check between steps, as a tap would come.
+static bool compact(bool force)
 {
+    const char *p = (const char *)fixture_start, *q, *eol;
     int32_t before = files[0].len;
-    uint32_t argv[1] = {0}; // force: no
+    int steps = 0, slow = 0, mismatched = 0;
+    int64_t worst = 0, step_us = 0;
+
+    uint32_t argv[1] = {force};
     int64_t t = esp_timer_get_time();
     if (!call(fn_compact, 1, argv)) {
         return false;
     }
-    int32_t r = (int32_t)argv[0];
+    ESP_LOGI(TAG, "compact: start returned %" PRId32 " in %lld ms", (int32_t)argv[0],
+             (esp_timer_get_time() - t) / 1000);
+    if ((int32_t)argv[0] != 1) {
+        return false;
+    }
+
+    int32_t done = 0;
+    while (done == 0) {
+        argv[0] = COMPACT_RECORDS;
+        int64_t s = esp_timer_get_time();
+        if (!call(fn_compact_step, 1, argv)) {
+            return false;
+        }
+        s = esp_timer_get_time() - s;
+        done = (int32_t)argv[0];
+        steps++;
+        step_us += s;
+        if (s > worst) {
+            worst = s;
+        }
+        if (s > 200000) {
+            slow++;
+        }
+        if (!next_check(&p, &q, &eol)) {
+            p = (const char *)fixture_start; // start over from the first
+            next_check(&p, &q, &eol);
+        }
+        int64_t d;
+        if (!check_line(q, eol, &d)) {
+            mismatched++;
+        }
+        yield_sometimes();
+    }
     ESP_LOGI(TAG, "compact: %s in %lld ms; the log went from %" PRId32 " KB to %" PRId32 " KB",
-             r == 1 ? "done" : r == 0 ? "not needed" : "FAILED", (esp_timer_get_time() - t) / 1000,
-             before / 1024, files[0].len / 1024);
-    return r == 1;
+             done == 1 ? "done" : "FAILED", (esp_timer_get_time() - t) / 1000, before / 1024,
+             files[0].len / 1024);
+    ESP_LOGI(TAG, "compact: %d steps, %lld ms each, worst %lld ms, %d over 200 ms; a check after each (%d mismatched)",
+             steps, step_us / steps / 1000, worst / 1000, slow, mismatched);
+    return done == 1 && mismatched == 0;
 }
 
 static void report(void)
@@ -609,13 +712,15 @@ static void report(void)
     uint64_t mem_bytes = wasm_memory_get_cur_page_count(mem) * wasm_memory_get_bytes_per_page(mem);
     ESP_LOGI(TAG, "linear memory: %" PRIu32 " KB, in %s", (uint32_t)(mem_bytes / 1024),
              esp_ptr_external_ram(buf()) ? "PSRAM" : "internal RAM");
+    int64_t t = esp_timer_get_time();
     if (call(fn_heap_bytes, 0, argv)) {
-        ESP_LOGI(TAG, "heap in use after a GC: %" PRIu32 " KB", argv[0] / 1024);
+        ESP_LOGI(TAG, "heap in use after a GC: %" PRIu32 " KB; the GC took %lld ms", argv[0] / 1024,
+                 (esp_timer_get_time() - t) / 1000);
     }
     log_heap("now");
 }
 
-void app_main(void)
+static void run(void)
 {
     log_heap("before");
     if (!store_open() || !load() || !boot("first")) {
@@ -623,13 +728,23 @@ void app_main(void)
         return;
     }
 
+#if SPIKE_KEEP
+    bool kept = check_pass();
+    kept = compact(true) && kept;
+    kept = check_pass() && kept;
+    kept = reboot() && check_pass() && kept;
+    report();
+    ESP_LOGI(TAG, "%s", kept ? "PASS" : "FAIL");
+    return;
+#endif
+
     bool ok = put_pass("sync   ", false);
     ok = put_pass("resync ", false) && ok;
     ok = check_pass() && ok;
     report();
     ok = put_pass("rewrite", true) && ok;
     report();
-    ok = compact() && ok;
+    ok = compact(false) && ok;
     ok = check_pass() && ok;
     report();
 
@@ -646,4 +761,29 @@ void app_main(void)
     ok = check_pass() && ok;
     report();
     ESP_LOGI(TAG, "%s", ok ? "PASS" : "FAIL");
+}
+
+static void *run_thread(void *arg)
+{
+    (void)arg;
+    run();
+    return NULL;
+}
+
+// WAMR asks for pthread_self(), which on ESP-IDF asserts on any task that
+// pthread_create did not start, the main task included. So the run gets a
+// pthread, with a stack big enough for the interpreter.
+void app_main(void)
+{
+    pthread_attr_t attr;
+    pthread_t thread;
+    pthread_attr_init(&attr);
+    pthread_attr_setstacksize(&attr, 32 * 1024);
+    int err = pthread_create(&thread, &attr, run_thread, NULL);
+    if (err != 0) {
+        ESP_LOGE(TAG, "FAIL");
+        ESP_LOGE(TAG, "pthread_create: %d", err);
+        return;
+    }
+    pthread_join(thread, NULL);
 }

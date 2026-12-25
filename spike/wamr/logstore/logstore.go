@@ -58,17 +58,32 @@ type slot struct {
 	hash, off uint32
 }
 
+// pageSlots is how many slots one page of the index holds: 4 KB.
+//
+// The index is many small allocations, not one of 1 MB, because of TinyGo's
+// collector. It takes any word of static data that looks like a heap address
+// for a pointer (the Unicode and timezone tables are full of them), and
+// finds the object it points into by walking back to its start. In a 1 MB
+// object that walk is up to 16,384 steps, for each such word, on every
+// collection: 8 seconds on the board. In a page it is at most 64.
+const pageSlots = 512
+
+type page [pageSlots]slot
+
 // Store is an open log and its index.
 type Store struct {
 	f     File
-	size  int64  // the log's length: where the next record goes
-	slots []slot // open addressing; at most half full
-	used  int    // slots in use, deleted keys included
-	max   int    // the most slots that may be used
-	live  int    // keys whose latest record is not a delete
-	dead  int64  // bytes of records that a later record replaced
-	rec   []byte // the last record read; Get's result points into it
-	out   []byte // the record being appended
+	size  int64   // the log's length: where the next record goes
+	pages []*page // the slots, by page: open addressing, at most half full
+	mask  int     // how many slots there are, less one; a power of two less one
+	used  int     // slots in use, deleted keys included
+	max   int     // the most slots that may be used
+	live  int     // keys whose latest record is not a delete
+	dead  int64   // bytes of records that a later record replaced
+	rec   []byte  // the last record read; Get's result points into it
+	out   []byte  // the record being appended
+
+	compact *compaction // the compaction under way, if there is one
 }
 
 // Open reads the log and builds an index for up to maxKeys keys. The index is
@@ -88,7 +103,10 @@ func Open(f File, maxKeys int, each func(key string, value []byte, deleted bool)
 	for n < 2*maxKeys {
 		n *= 2 // a power of two, at least twice maxKeys, so lookups stay short
 	}
-	s := &Store{f: f, slots: make([]slot, n), max: maxKeys}
+	s := &Store{f: f, pages: make([]*page, (n+pageSlots-1)/pageSlots), mask: n - 1, max: maxKeys}
+	for i := range s.pages {
+		s.pages[i] = new(page)
+	}
 	cut, err := s.load(size, each)
 	if err != nil {
 		return nil, 0, err
@@ -98,15 +116,22 @@ func Open(f File, maxKeys int, each func(key string, value []byte, deleted bool)
 
 // load reads a log of size bytes into an empty index, as Open describes, and
 // returns how many bytes of torn tail it cut.
+//
+// It reads the log in windows, not record by record: on the board every read is
+// a call out of the module and a seek in LittleFS, which costs far more than
+// the bytes.
 func (s *Store) load(size int64, each func(key string, value []byte, deleted bool)) (int64, error) {
+	w := window{f: s.f, buf: make([]byte, windowSize)}
 	for s.size < size {
-		k, v, del, n, err := s.read(s.size)
+		rec, err := w.record(s.size)
 		if err == errTorn {
 			break
 		}
 		if err != nil {
 			return 0, err
 		}
+		n := int64(len(rec))
+		k, v, del := parse(rec)
 		key := string(k)
 		if each != nil {
 			each(key, v, del)
@@ -201,48 +226,91 @@ func (s *Store) Dead() int64 { return s.dead }
 // copy of them) under 2.5 times.
 func (s *Store) compactAt() int64 { return max(64<<10, (s.size-s.dead)/2) }
 
-// Compact copies the live records to next and, when they are all there, calls
-// replace, which must make next the log in one atomic step (on LittleFS, an
-// fsync and a rename). Then it rebuilds the index from the new log, which also
-// frees the index slots of deleted keys.
+// compaction is one under way: next is the new log, an ordinary store, and at
+// is how far through the old log the copy has come.
+type compaction struct {
+	next *Store
+	from window
+	at   int64
+}
+
+// StartCompact begins copying the live records to next, which it empties
+// first. CompactStep does the work. It returns false, and does nothing, when
+// the dead bytes are under the threshold, unless force is set.
 //
-// It does nothing, and returns false, when the dead bytes are under the
-// threshold, unless force is set. A power cut before replace leaves the old
-// log as it was; one during replace leaves the old log or the new one.
-// It needs flash for a second copy of the live records while it runs.
-func (s *Store) Compact(next File, replace func() error, force bool) (bool, error) {
+// Until the last step the old log is the store: reads and writes carry on as
+// usual, and a power cut loses only the copy. It needs flash for a second
+// copy of the live records, and memory for a second index.
+func (s *Store) StartCompact(next File, force bool) (bool, error) {
 	if !force && s.dead < s.compactAt() {
 		return false, nil
 	}
 	if err := next.Truncate(0); err != nil {
 		return false, err
 	}
-	for _, sl := range s.slots {
-		if sl.off == 0 {
-			continue
-		}
-		if _, _, del, _, err := s.read(int64(sl.off - 1)); err != nil {
-			return false, err
-		} else if del {
-			continue
-		}
-		if err := next.Append(s.rec); err != nil {
-			return false, err
-		}
-	}
-	// Whether replace worked or not, the index is rebuilt from what the log
-	// now is: on failure, the host may not know which file won.
-	replaced := replace()
-	size, err := s.f.Size()
+	n, _, err := Open(next, s.max, nil)
 	if err != nil {
 		return false, err
 	}
-	clear(s.slots)
-	s.size, s.used, s.live, s.dead = 0, 0, 0, 0
-	if _, err := s.load(size, nil); err != nil {
+	s.compact = &compaction{next: n, from: window{f: s.f, buf: make([]byte, windowSize)}}
+	return true, nil
+}
+
+// CompactStep moves a compaction on by up to n records of the old log, and
+// returns true when there is no more to do. It walks the log in order, so
+// anything written since the start is still ahead of it and gets copied too.
+//
+// When it reaches the end it calls replace, which must make next the log in one
+// atomic step (on LittleFS, an fsync and a rename), and the new store takes
+// over. After an error the compaction is off and the old log stands.
+func (s *Store) CompactStep(n int, replace func() error) (bool, error) {
+	c := s.compact
+	if c == nil {
+		return true, nil
+	}
+	for ; n > 0 && c.at < s.size; n-- {
+		size, err := s.copyRecord(c)
+		if err != nil {
+			s.compact = nil
+			return false, err
+		}
+		c.at += size
+	}
+	if c.at < s.size {
+		return false, nil
+	}
+	s.compact = nil
+	if err := replace(); err != nil {
 		return false, err
 	}
-	return replaced == nil, replaced
+	f := s.f
+	*s = *c.next
+	s.f = f // the file the new log now is
+	return true, nil
+}
+
+// copyRecord copies the record at c.at to the new log, if it is still its
+// key's latest, and returns its length.
+func (s *Store) copyRecord(c *compaction) (int64, error) {
+	rec, err := c.from.record(c.at)
+	if err != nil {
+		return 0, err
+	}
+	k, v, del := parse(rec)
+	key := string(k)
+	i, found, err := s.lookup(key, hash(key))
+	if err != nil {
+		return 0, err
+	}
+	latest := found && int64(s.slot(i).off-1) == c.at
+	switch {
+	case !latest:
+	case del:
+		err = c.next.Delete(key) // it may have been copied before it was deleted
+	default:
+		_, err = c.next.Put(key, v)
+	}
+	return int64(len(rec)), err
 }
 
 // index adds a record found while opening the log.
@@ -286,15 +354,17 @@ func (s *Store) set(i int, h, off uint32, found, del bool, n int64) {
 	case !wasLive && !del:
 		s.live++
 	}
-	s.slots[i] = slot{hash: h, off: off + 1}
+	*s.slot(i) = slot{hash: h, off: off + 1}
 }
+
+// slot returns slot i.
+func (s *Store) slot(i int) *slot { return &s.pages[i/pageSlots][i%pageSlots] }
 
 // lookup finds key's slot. When found, s.rec holds the key's latest record.
 // When not, i is the empty slot where the key would go.
 func (s *Store) lookup(key string, h uint32) (i int, found bool, err error) {
-	mask := len(s.slots) - 1
-	for i = int(h) & mask; ; i = (i + 1) & mask {
-		sl := s.slots[i]
+	for i = int(h) & s.mask; ; i = (i + 1) & s.mask {
+		sl := s.slot(i)
 		if sl.off == 0 {
 			return i, false, nil
 		}
@@ -320,22 +390,17 @@ func (s *Store) read(off int64) (key, value []byte, del bool, n int64, err error
 	} else if got < header {
 		return nil, nil, false, 0, errTorn
 	}
-	klen := int(binary.LittleEndian.Uint16(s.rec[4:]))
-	vlen := int(binary.LittleEndian.Uint16(s.rec[6:]))
-	if vlen == deleted {
-		vlen = 0
+	size, err := recordSize(s.rec)
+	if err != nil {
+		return nil, nil, false, 0, err
 	}
-	if klen == 0 || klen > MaxKey || vlen > MaxValue {
-		return nil, nil, false, 0, errTorn
-	}
-	want := binary.LittleEndian.Uint32(s.rec)
-	s.rec = grow(s.rec, header+klen+vlen)
+	s.rec = grow(s.rec, size)
 	if got, err := s.f.ReadAt(s.rec[header:], off+header); err != nil {
 		return nil, nil, false, 0, err
-	} else if got < klen+vlen {
+	} else if got < size-header {
 		return nil, nil, false, 0, errTorn
 	}
-	if crc32.ChecksumIEEE(s.rec[4:]) != want {
+	if !intact(s.rec) {
 		return nil, nil, false, 0, errTorn
 	}
 	key, value, del = s.parse()
@@ -343,10 +408,81 @@ func (s *Store) read(off int64) (key, value []byte, del bool, n int64, err error
 }
 
 // parse splits s.rec, which read has checked, into its parts.
-func (s *Store) parse() (key, value []byte, del bool) {
-	klen := int(binary.LittleEndian.Uint16(s.rec[4:]))
-	del = binary.LittleEndian.Uint16(s.rec[6:]) == deleted
-	return s.rec[header : header+klen], s.rec[header+klen:], del
+func (s *Store) parse() (key, value []byte, del bool) { return parse(s.rec) }
+
+// parse splits a whole, checked record into its parts.
+func parse(rec []byte) (key, value []byte, del bool) {
+	klen := int(binary.LittleEndian.Uint16(rec[4:]))
+	del = binary.LittleEndian.Uint16(rec[6:]) == deleted
+	return rec[header : header+klen], rec[header+klen:], del
+}
+
+// recordSize returns the length of the record that starts with head, or errTorn
+// when head cannot start one.
+func recordSize(head []byte) (int, error) {
+	klen := int(binary.LittleEndian.Uint16(head[4:]))
+	vlen := int(binary.LittleEndian.Uint16(head[6:]))
+	if vlen == deleted {
+		vlen = 0
+	}
+	if klen == 0 || klen > MaxKey || vlen > MaxValue {
+		return 0, errTorn
+	}
+	return header + klen + vlen, nil
+}
+
+// intact reports whether a whole record matches its checksum.
+func intact(rec []byte) bool {
+	return crc32.ChecksumIEEE(rec[4:]) == binary.LittleEndian.Uint32(rec)
+}
+
+// windowSize is how much of the log load reads at a time. It must hold the
+// biggest record, header+MaxKey+MaxValue.
+const windowSize = 16 << 10
+
+// window reads a file front to back, a large piece at a time.
+type window struct {
+	f   File
+	buf []byte
+	off int64 // where in the file buf starts
+	n   int   // how many bytes of buf are the file's
+}
+
+// record returns the whole, checked record at off, or errTorn. The record is
+// only good until the next call.
+func (w *window) record(off int64) ([]byte, error) {
+	head, err := w.at(off, header)
+	if err != nil {
+		return nil, err
+	}
+	size, err := recordSize(head)
+	if err != nil {
+		return nil, err
+	}
+	rec, err := w.at(off, size)
+	if err != nil {
+		return nil, err
+	}
+	if !intact(rec) {
+		return nil, errTorn
+	}
+	return rec, nil
+}
+
+// at returns the n bytes at off, or errTorn when the file ends before them.
+func (w *window) at(off int64, n int) ([]byte, error) {
+	if off < w.off || off+int64(n) > w.off+int64(w.n) {
+		got, err := w.f.ReadAt(w.buf, off)
+		if err != nil {
+			return nil, err
+		}
+		w.off, w.n = off, got
+		if got < n {
+			return nil, errTorn
+		}
+	}
+	i := int(off - w.off)
+	return w.buf[i : i+n : i+n], nil
 }
 
 // append writes one record at the end of the log and returns where it starts.

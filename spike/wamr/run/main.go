@@ -223,32 +223,41 @@ func (m *module) puts(pass, suffix string) bool {
 	return counts[-1] == 0 && counts[-2] == 0
 }
 
+// check runs one check line. It returns how long the decide took, and whether
+// the reason was the one native Go gave.
+func (m *module) check(line string) (time.Duration, bool) {
+	f := strings.Split(line, "\t")
+	cred, portal, want := f[1], f[2], f[4]
+	unix, err := strconv.ParseInt(f[3], 10, 64)
+	if err != nil {
+		log.Fatal(err)
+	}
+	m.write(cred, portal)
+	start := time.Now()
+	got := uint32(m.call("decide", uint64(len(cred)), uint64(len(portal)), uint64(unix)))
+	d := time.Since(start)
+	reason, _ := m.mod.Memory().Read(m.bufPtr, got)
+	if string(reason) != want {
+		log.Printf("MISMATCH %s at %s, unix %d: got %s, want %s", cred, portal, unix, reason, want)
+		return d, false
+	}
+	return d, true
+}
+
 // checks runs every check line and compares the reason, then plays the event
 // lines from a fresh start and compares each result.
 func (m *module) checks() bool {
 	var n, mismatched int
 	var spent time.Duration
 	for _, line := range lines {
-		f := strings.Split(line, "\t")
-		if f[0] != "check" {
+		if !strings.HasPrefix(line, "check\t") {
 			continue
 		}
-		cred, portal, want := f[1], f[2], f[4]
-		unix, err := strconv.ParseInt(f[3], 10, 64)
-		if err != nil {
-			log.Fatal(err)
-		}
-		m.write(cred, portal)
-		start := time.Now()
-		got := uint32(m.call("decide", uint64(len(cred)), uint64(len(portal)), uint64(unix)))
-		spent += time.Since(start)
-		reason, _ := m.mod.Memory().Read(m.bufPtr, got)
+		d, ok := m.check(line)
+		spent += d
 		n++
-		if string(reason) != want {
+		if !ok {
 			mismatched++
-			if mismatched <= 10 {
-				log.Printf("MISMATCH %s at %s, unix %d: got %s, want %s", cred, portal, unix, reason, want)
-			}
 		}
 	}
 	fmt.Printf("checks: %d (%d mismatched), %v each\n", n, mismatched, avg(spent, n))
@@ -278,15 +287,36 @@ func (m *module) events() bool {
 	return mismatched == 0 && n > 0
 }
 
-// compact has the module compact the log, if it judges it worth it.
+// compactRecords is how many records each step of a compaction covers.
+const compactRecords = 16
+
+// compact has the module compact the log, if it judges it worth it, and runs
+// a check between steps, as a tap would come.
 func (m *module) compact() bool {
+	var taps []string
+	for _, line := range lines {
+		if strings.HasPrefix(line, "check\t") {
+			taps = append(taps, line)
+		}
+	}
 	before := len(files[0])
 	start := time.Now()
-	r := int32(m.call("compact", 0))
-	fmt.Printf("compact: %s in %v; the log went from %d KB to %d KB\n",
-		map[int32]string{1: "done", 0: "not needed", -1: "FAILED"}[r], time.Since(start).Round(time.Millisecond),
-		before/1024, len(files[0])/1024)
-	return r == 1
+	if r := int32(m.call("compact", 0)); r != 1 {
+		fmt.Printf("compact: did not start: %d\n", r)
+		return false
+	}
+	var steps, mismatched int
+	var done int32
+	for done == 0 {
+		done = int32(m.call("compact_step", compactRecords))
+		if _, ok := m.check(taps[steps%len(taps)]); !ok {
+			mismatched++
+		}
+		steps++
+	}
+	fmt.Printf("compact: %d in %v, %d steps with a check after each (%d mismatched); the log went from %d KB to %d KB\n",
+		done, time.Since(start).Round(time.Millisecond), steps, mismatched, before/1024, len(files[0])/1024)
+	return done == 1 && mismatched == 0
 }
 
 func (m *module) report() {

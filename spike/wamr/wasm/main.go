@@ -297,27 +297,42 @@ func logDead() uint32 {
 	return uint32(log.Dead())
 }
 
-// compact rewrites the log without its dead records, if enough of it is dead
-// (or always, when force is 1). Call it when the controller is idle, such as
-// after a sync: it reads and writes every live record. It returns 1 when it
-// compacted, 0 when it was not worth it, and -1 when it failed, after which
-// the store carries on from whichever log the host kept.
+// compact starts rewriting the log without its dead records, if enough of it
+// is dead (or always, when force is 1). The host then calls compact_step until
+// it is finished. It returns 1 when it started, 0 when it was not worth it, and
+// -1 when it failed.
 //
 //go:wasmexport compact
 func compact(force int32) int32 {
 	if log == nil {
 		return -1
 	}
-	did, err := log.Compact(nextFile, func() error {
+	return result(log.StartCompact(nextFile, force != 0))
+}
+
+// compactStep moves the compaction on by up to n records. Every other export
+// may be called between steps. It returns 1 when the compaction is finished,
+// 0 when there is more to do, and -1 when it failed, after which the store
+// carries on from the old log.
+//
+//go:wasmexport compact_step
+func compactStep(n int32) int32 {
+	if log == nil {
+		return -1
+	}
+	return result(log.CompactStep(int(n), func() error {
 		if fileReplace() != 0 {
 			return errHost
 		}
 		return nil
-	}, force != 0)
+	}))
+}
+
+func result(yes bool, err error) int32 {
 	switch {
 	case err != nil:
 		return -1
-	case did:
+	case yes:
 		return 1
 	}
 	return 0

@@ -1,6 +1,7 @@
 # Plan: the controller on an ESP32-S3
 
-> **Status: Phase 0 (the spike) is done on a PC.** A board is on order. Phase 2
+> **Status: Phase 0 (the spike) is done on a PC.** An F8 is here and Phase 1
+> has started: the spike passes on it with 20,000 cardholders. Phase 2
 > is done: all six slices (policy, doors, taps and commands, aux and fire, the
 > reconcilers, credentials and users) are in `internal/core`, and the spike runs
 > it. Phase 3 is done: CI fails if the TinyGo build and native Go disagree.
@@ -126,7 +127,7 @@ The spike's ESP-IDF app builds (3.7 MB image) but has **not run on a board**.
 
 | Decision | Needed before | Options |
 |---|---|---|
-| **The clock at boot with no network.** The cache age limit and every schedule need wall time. The ESP32 loses the time when it loses power. Check whether the F8 or B8 has a battery-backed RTC. | Phase 4 | An RTC on the board, or an add-on; or a rule: boot offline with no time means maglocks locked, every tap denied, until SNTP answers. |
+| **The clock at boot with no network.** The cache age limit and every schedule need wall time. The F8 has a DS3231 clock with a battery socket, so with a good battery it keeps time without power. | Phase 4 | What to do when the clock cannot be trusted. The DS3231 sets a flag (OSF) when its oscillator has stopped, as with a missing or dead battery. Proposed: flag set and no SNTP yet means maglocks locked, every tap denied; SNTP sets the clock and clears the flag. Check whether the B8 has the same chip. |
 | **What parity includes.** Some Linux features have no direct board version. | Phase 4 | The status page, Prometheus metrics, service discovery and the health endpoint: keep, shrink, or drop each. |
 | **How `core.wasm` is updated.** | Phase 5 | Inside the firmware image; or as its own file, updated without new firmware. |
 | **Where the firmware lives.** | Phase 4 | In this repo (for example `firmware/esp32/`), so core and shell version together; or its own repo. |
@@ -142,6 +143,13 @@ fill its **Board results** table. It answers what the PC cannot:
 - that linear memory lands in PSRAM, and the internal RAM left over;
 - **power pulls:** cut the power mid-sync and mid-compaction, many times, and
   check that every boot comes back with every check passing.
+
+**So far:** the full run passes on an F8; the numbers are in the spike's
+README. A decide takes 16.5 ms, which is fast enough. A boot rebuilds the index
+in 11.6 s (70 s before the log was read in large pieces). A compaction takes
+158 s, in steps of about 47 ms with taps answered between them. The longest
+wait left is TinyGo's collector, about 1 s; the shell should run it when idle. The power pulls are still to do;
+`SPIKE_KEEP` boots from the store as it was left, which they need.
 
 If decide is too slow, try WAMR's AOT compiler (`wamrc`) before changing
 anything else. The shell, the store and the core stay as they are.
@@ -251,10 +259,37 @@ events, or effects into hardware or network:
 - **Readers:** OSDP on RS485: the UART and a timer around the core's OSDP
   machine (see the decision above).
 - **The store:** the spike's log, plus the cache freshness stamp and age limit,
-  and compaction when idle.
+  and compaction when idle, a step at a time.
 - **Timers:** the core asks for a wake-up time; the shell sets one.
+- **The clock:** read the DS3231 at boot, set it from SNTP (see the open
+  decision above).
+- **The screen:** a 128x64 SSD1306, for the installer standing at the panel.
+  Proposed: the controller code, IP address, NATS up or down, whether policy is
+  synced, cached or still loading, the time and whether it can be trusted, and
+  any fault. It shows no credential value and no cardholder name: anyone who
+  opens the panel can read it. It blanks when idle, since an OLED burns in. A
+  missing or failed screen must never hold up a door.
 - **A trap:** deny, idle the locks, restart the module, log it.
 - **A model profile** for the F8 (and B8) in [hardware.md](hardware.md).
+
+The F8's wiring, from KinCony's
+[pin list](https://www.kincony.com/forum/showthread.php?tid=7983). On our board
+the PCF8575, screen and clock answer at these addresses
+([`spike/f8`](../spike/f8) tests them), and the screen is readable and the
+right way up with that test's settings. The clock had lost its time when first
+read, so its battery is still to be checked. The EEPROM, W5500 and RS485 are
+not checked yet:
+
+| Part | Where |
+|---|---|
+| I2C bus | SDA GPIO8, SCL GPIO18 |
+| PCF8575 (0x24) | inputs 1 to 8 on P0 to P7, relays 1 to 8 on P8 to P15 (ESPHome's config treats both as active low) |
+| SSD1306 screen, DS3231 clock, 24C02 EEPROM | 0x3C, 0x68, 0x50 |
+| W5500 | CLK 42, MOSI 43, MISO 44, CS 41, INT 2, RST 1 |
+| RS485 | RX 17, TX 16; no direction pin is listed |
+
+GPIO43 and 44 are also ESP-IDF's default console UART. The shell must put its
+console on USB only, or it will fight the W5500.
 
 Gaps the spike left, to close here: deleting graph records (portals, groups,
 and so on), and the board's policy watch on `kv_mirror()` (below).

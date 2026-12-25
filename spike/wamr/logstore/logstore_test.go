@@ -2,6 +2,8 @@ package logstore
 
 import (
 	"fmt"
+	"math/rand"
+	"strings"
 	"testing"
 )
 
@@ -229,6 +231,20 @@ func replaceWith(log, next *memFile) func() error {
 	}
 }
 
+// compactAll runs a whole compaction, a few records at a time. It returns
+// whether there was one to do.
+func compactAll(s *Store, next File, replace func() error, force bool) (bool, error) {
+	started, err := s.StartCompact(next, force)
+	if !started || err != nil {
+		return false, err
+	}
+	for {
+		if done, err := s.CompactStep(7, replace); done || err != nil {
+			return done, err
+		}
+	}
+}
+
 func TestCompact(t *testing.T) {
 	f, next := &memFile{}, &memFile{}
 	s := open(t, f)
@@ -244,7 +260,7 @@ func TestCompact(t *testing.T) {
 		}
 	}
 	before, live := s.Size(), s.Size()-s.Dead()
-	did, err := s.Compact(next, replaceWith(f, next), true)
+	did, err := compactAll(s, next, replaceWith(f, next), true)
 	if err != nil || !did {
 		t.Fatalf("Compact = %v, %v; want it done", did, err)
 	}
@@ -273,10 +289,10 @@ func TestCompactOnlyWhenWorthIt(t *testing.T) {
 	s := open(t, f)
 	put(t, s, "cred.a", "1")
 	put(t, s, "cred.a", "2")
-	if did, err := s.Compact(next, replaceWith(f, next), false); did || err != nil {
+	if did, err := compactAll(s, next, replaceWith(f, next), false); did || err != nil {
 		t.Errorf("Compact with a few dead bytes = %v, %v; want nothing done", did, err)
 	}
-	if did, err := s.Compact(next, replaceWith(f, next), true); !did || err != nil {
+	if did, err := compactAll(s, next, replaceWith(f, next), true); !did || err != nil {
 		t.Errorf("forced Compact = %v, %v; want it done", did, err)
 	}
 	want(t, s, "cred.a", "2")
@@ -290,7 +306,7 @@ func TestCompactReplaceFails(t *testing.T) {
 	put(t, s, "cred.a", "2")
 	put(t, s, "cred.b", "3")
 	size := s.Size()
-	did, err := s.Compact(next, func() error { return fmt.Errorf("rename failed") }, true)
+	did, err := compactAll(s, next, func() error { return fmt.Errorf("rename failed") }, true)
 	if did || err == nil {
 		t.Errorf("Compact = %v, %v; want the replace error", did, err)
 	}
@@ -316,10 +332,140 @@ func TestCompactFreesSlots(t *testing.T) {
 	if _, err := s.Put("c", []byte("3")); err != ErrFull {
 		t.Fatalf("before compacting: %v, want ErrFull", err)
 	}
-	if _, err := s.Compact(next, replaceWith(f, next), true); err != nil {
+	if _, err := compactAll(s, next, replaceWith(f, next), true); err != nil {
 		t.Fatal(err)
 	}
 	put(t, s, "c", "3")
 	want(t, s, "a", "1")
 	want(t, s, "c", "3")
+}
+
+// Records of every size, the biggest included, read back whole wherever the
+// boundary of a load window falls, in a read per window and not per record. A
+// log cut anywhere keeps exactly the records before the cut.
+func TestLoadWindows(t *testing.T) {
+	f := &memFile{}
+	s := open(t, f)
+	value := func(i int) string {
+		n := (i*i*37)%600 + 1
+		if i%50 == 0 {
+			n = MaxValue
+		}
+		return strings.Repeat(string(rune('a'+i%26)), n)
+	}
+	const n = 400
+	var ends []int
+	for i := 0; i < n; i++ {
+		put(t, s, fmt.Sprintf("cred.%d", i), value(i))
+		ends = append(ends, len(f.b))
+	}
+
+	c := &countingFile{memFile: memFile{b: f.b}}
+	r, cut, err := Open(c, 1<<10, nil)
+	if err != nil || cut != 0 {
+		t.Fatalf("Open: cut %d, %v", cut, err)
+	}
+	if most := 2 * (len(f.b)/windowSize + 1); c.reads > most {
+		t.Errorf("Open took %d reads of a %d byte log, want at most %d", c.reads, len(f.b), most)
+	}
+	for i := 0; i < n; i++ {
+		want(t, r, fmt.Sprintf("cred.%d", i), value(i))
+	}
+
+	for size := 0; size < len(f.b); size += 311 {
+		whole, kept := 0, 0
+		for _, e := range ends {
+			if e <= size {
+				whole, kept = e, kept+1
+			}
+		}
+		g := &memFile{b: append([]byte(nil), f.b[:size]...)}
+		r, cut, err := Open(g, 1<<10, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cut != int64(size-whole) || r.Len() != kept || len(g.b) != whole {
+			t.Fatalf("log cut at %d: Open cut %d and kept %d records in %d bytes, want %d, %d, %d",
+				size, cut, r.Len(), len(g.b), size-whole, kept, whole)
+		}
+	}
+}
+
+// countingFile counts the reads a log file gets.
+type countingFile struct {
+	memFile
+	reads int
+}
+
+func (c *countingFile) ReadAt(p []byte, off int64) (int, error) {
+	c.reads++
+	return c.memFile.ReadAt(p, off)
+}
+
+// The store takes reads and writes between the steps of a compaction. After
+// every step it holds what a plain map given the same writes holds, and so
+// does the log on disk, read back as after a power cut.
+func TestCompactWhileInUse(t *testing.T) {
+	f, next := &memFile{}, &memFile{}
+	s := open(t, f)
+	held := map[string]string{}
+	rnd := rand.New(rand.NewSource(1))
+	change := func() {
+		key := fmt.Sprintf("cred.%d", rnd.Intn(300))
+		if rnd.Intn(3) == 0 {
+			if err := s.Delete(key); err != nil {
+				t.Fatal(err)
+			}
+			delete(held, key)
+			return
+		}
+		held[key] = fmt.Sprint(rnd.Int())
+		put(t, s, key, held[key])
+	}
+	same := func(s *Store) {
+		t.Helper()
+		if s.Len() != len(held) {
+			t.Fatalf("Len = %d, want %d", s.Len(), len(held))
+		}
+		for i := 0; i < 300; i++ {
+			key := fmt.Sprintf("cred.%d", i)
+			want(t, s, key, held[key])
+		}
+	}
+	reopened := func() *Store {
+		t.Helper()
+		r, _, err := Open(&memFile{b: append([]byte(nil), f.b...)}, 1<<10, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+
+	for round := 0; round < 5; round++ {
+		for i := 0; i < 1000; i++ {
+			change()
+		}
+		before := s.Size()
+		if started, err := s.StartCompact(next, true); !started || err != nil {
+			t.Fatalf("StartCompact = %v, %v", started, err)
+		}
+		for done := false; !done; {
+			var err error
+			if done, err = s.CompactStep(20, replaceWith(f, next)); err != nil {
+				t.Fatal(err)
+			}
+			same(s)
+			same(reopened())
+			change()
+			change()
+		}
+		if s.Size() >= before {
+			t.Errorf("compacting took the log from %d to %d bytes", before, s.Size())
+		}
+		r := reopened()
+		same(r)
+		if r.Size() != s.Size() || r.Dead() != s.Dead() {
+			t.Errorf("reopened: size %d, dead %d; want %d, %d", r.Size(), r.Dead(), s.Size(), s.Dead())
+		}
+	}
 }
