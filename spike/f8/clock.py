@@ -15,9 +15,12 @@ s = serial.Serial()
 s.port, s.baudrate, s.timeout = sys.argv[1], 115200, 0.2
 s.dtr = s.rts = False
 s.open()
-s.rts = True  # reset
+# Reset. Windows passes a change of RTS on only when DTR is written after it.
+s.rts = True
+s.dtr = False
 time.sleep(0.2)
 s.rts = False
+s.dtr = False
 
 
 def watch(seconds):

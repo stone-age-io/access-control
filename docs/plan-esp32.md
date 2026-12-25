@@ -148,8 +148,9 @@ fill its **Board results** table. It answers what the PC cannot:
 README. A decide takes 16.5 ms, which is fast enough. A boot rebuilds the index
 in 11.6 s (70 s before the log was read in large pieces). A compaction takes
 158 s, in steps of about 47 ms with taps answered between them. The longest
-wait left is TinyGo's collector, about 1 s; the shell should run it when idle. The power pulls are still to do;
-`SPIKE_KEEP` boots from the store as it was left, which they need.
+wait left is TinyGo's collector, about 1 s; the shell should run it when idle. The power-pull test
+(`SPIKE_PULL`) has passed 5 power pulls and 7 resets on the F8, with none
+failed. That is a start, not "many times": add to it, up to 20 or 30.
 
 If decide is too slow, try WAMR's AOT compiler (`wamrc`) before changing
 anything else. The shell, the store and the core stay as they are.

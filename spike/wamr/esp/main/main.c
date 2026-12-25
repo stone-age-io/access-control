@@ -35,9 +35,12 @@
 #include "esp_littlefs.h"
 #include "esp_log.h"
 #include "esp_memory_utils.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "nvs_flash.h"
+#include "screen.h"
 #include "wasm_export.h"
 
 static const char *TAG = "spike";
@@ -46,9 +49,13 @@ static const char *TAG = "spike";
 #define SPIKE_KEEP 0
 #endif
 
+#ifndef SPIKE_PULL
+#define SPIKE_PULL 0
+#endif
+
 // How many checks to skip for each one run. A kept store is for timing boots,
 // so it samples; the full run does every one.
-#define CHECK_EVERY (SPIKE_KEEP ? 20 : 1)
+#define CHECK_EVERY (SPIKE_KEEP || SPIKE_PULL ? 20 : 1)
 
 extern const uint8_t wasm_start[] asm("_binary_core_wasm_start");
 extern const uint8_t wasm_end[] asm("_binary_core_wasm_end");
@@ -127,11 +134,11 @@ static bool file_sync(int id)
 }
 
 // store_open formats the partition, so every run measures a sync from empty
-// (unless SPIKE_KEEP), mounts it, and opens the files.
-static bool store_open(void)
+// (unless keep is set), mounts it, and opens the files.
+static bool store_open(bool keep)
 {
     int64_t t = esp_timer_get_time();
-    esp_err_t err = SPIKE_KEEP ? ESP_OK : esp_littlefs_format(STORE_LABEL);
+    esp_err_t err = keep ? ESP_OK : esp_littlefs_format(STORE_LABEL);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "format: %s", esp_err_to_name(err));
         return false;
@@ -148,7 +155,7 @@ static bool store_open(void)
     if (!files_open()) {
         return false;
     }
-    ESP_LOGI(TAG, "store %s in %lld ms", SPIKE_KEEP ? "mounted" : "formatted and mounted",
+    ESP_LOGI(TAG, "store %s in %lld ms", keep ? "mounted" : "formatted and mounted",
              (esp_timer_get_time() - t) / 1000);
     return true;
 }
@@ -247,6 +254,7 @@ static wasm_exec_env_t env;
 static wasm_function_inst_t fn_apply, fn_decide, fn_heap_bytes, fn_log_dead, fn_compact, fn_compact_step, fn_event, fn_events_reset;
 static uint32_t buf_app; // the shared buffer, as an address in linear memory
 static uint32_t buf_size;
+static int32_t boot_keys; // how many keys the last boot found in the log
 
 // call runs an export. argv carries the arguments in and the result out, in
 // argv[0]. On a trap it logs the exception and returns false.
@@ -387,9 +395,10 @@ static bool boot(const char *name)
         ESP_LOGE(TAG, "open: the log cannot be read");
         return false;
     }
+    boot_keys = (int32_t)argv[0];
     ESP_LOGI(TAG, "%s boot: opened a %" PRId32 " KB log in %lld ms: %" PRId32 " keys, cut %" PRId32
                   " bytes of torn tail",
-             name, before / 1024, (esp_timer_get_time() - t) / 1000, (int32_t)argv[0], before - files[0].len);
+             name, before / 1024, (esp_timer_get_time() - t) / 1000, boot_keys, before - files[0].len);
     ESP_LOGI(TAG, "%s boot: %d file reads took %lld ms of that", name, reads, read_us / 1000);
     return true;
 }
@@ -440,6 +449,28 @@ static void yield_sometimes(void)
     }
 }
 
+// put_line applies one put line's record, with spaces added to its value: the
+// same meaning in different bytes. *result is what apply returned.
+static bool put_line(const char *q, const char *eol, int spaces, int32_t *result)
+{
+    size_t klen, vlen;
+    const char *key = field(&q, eol, &klen);
+    const char *val = field(&q, eol, &vlen);
+    if (klen + vlen + spaces > buf_size || !copy_in(key, klen, val, vlen)) {
+        return false;
+    }
+    memset(buf() + klen + vlen, ' ', spaces);
+    uint32_t argv[2] = {klen, vlen + spaces};
+    if (!call(fn_apply, 2, argv)) {
+        return false;
+    }
+    *result = (int32_t)argv[0];
+    if (*result < 0) {
+        ESP_LOGE(TAG, "apply %.*s: %" PRId32, (int)klen, key, *result);
+    }
+    return true;
+}
+
 // put_pass runs every put line once, then syncs the log. With add_space, it
 // adds a space to each value: the same meaning in different bytes.
 static bool put_pass(const char *pass, bool add_space)
@@ -453,39 +484,21 @@ static bool put_pass(const char *pass, bool add_space)
     while (p < end) {
         const char *eol;
         const char *q = next_line(&p, &eol);
-        size_t kind_len, klen, vlen;
+        size_t kind_len;
         const char *kind = field(&q, eol, &kind_len);
         if (kind_len != 3 || memcmp(kind, "put", 3) != 0) {
             continue;
         }
-        const char *key = field(&q, eol, &klen);
-        const char *val = field(&q, eol, &vlen);
-        if (!copy_in(key, klen, val, vlen)) {
+        int32_t result;
+        if (!put_line(q, eol, add_space, &result)) {
             return false;
         }
-        if (add_space) {
-            if (klen + vlen + 1 > buf_size) {
-                return false;
-            }
-            buf()[klen + vlen] = ' ';
-            vlen++;
-        }
-        uint32_t argv[2] = {klen, vlen};
-        if (!call(fn_apply, 2, argv)) {
-            return false;
-        }
-        switch ((int32_t)argv[0]) {
+        switch (result) {
         case 1: written++; break;
         case 2: unchanged++; break;
         case 3: removed++; break;
-        case -1:
-            refused++;
-            ESP_LOGW(TAG, "refused: %.*s", (int)klen, key);
-            break;
-        default:
-            failed++;
-            ESP_LOGE(TAG, "log write failed: %.*s", (int)klen, key);
-            break;
+        case -1: refused++; break;
+        default: failed++; break;
         }
         n++;
         yield_sometimes();
@@ -723,7 +736,7 @@ static void report(void)
 static void run(void)
 {
     log_heap("before");
-    if (!store_open() || !load() || !boot("first")) {
+    if (!store_open(SPIKE_KEEP) || !load() || !boot("first")) {
         ESP_LOGE(TAG, "FAIL");
         return;
     }
@@ -763,10 +776,203 @@ static void run(void)
     ESP_LOGI(TAG, "%s", ok ? "PASS" : "FAIL");
 }
 
+// ---- The power-pull test ---------------------------------------------------
+//
+// It changes records and compacts without stopping, so a power cut nearly
+// always lands in the middle of both. After every BATCH changes it syncs the
+// log, and only then notes in NVS how far it got. So at each boot:
+//   - every key must still be there (it never deletes one);
+//   - the last batch noted must be in the log, exactly as written;
+//   - a sample of the checks, and every event, must still agree.
+// Changes made after the last note may be lost: a sync re-delivers those.
+//
+// The screen and the log count the boots that passed. NVS keeps the counts, so
+// they outlive the power. A failure stops the test, to keep what is in flash.
+
+#define BATCH 20
+
+// Bigger steps than a tap could wait for: a compaction then ends every ten
+// seconds or so, and more of the cuts land near the rename.
+#define PULL_RECORDS 64
+
+static nvs_handle_t nvs;
+
+static uint32_t note(const char *key)
+{
+    uint32_t v = 0;
+    nvs_get_u32(nvs, key, &v); // absent is 0
+    return v;
+}
+
+static void set_note(const char *key, uint32_t v)
+{
+    ESP_ERROR_CHECK(nvs_set_u32(nvs, key, v));
+    ESP_ERROR_CHECK(nvs_commit(nvs));
+}
+
+static void screen_count(int row, const char *label, uint32_t n)
+{
+    char s[32];
+    snprintf(s, sizeof(s), "%-12s%" PRIu32, label, n);
+    screen_line(row, s);
+}
+
+static void screen_start(void)
+{
+    i2c_master_bus_config_t cfg = {
+        .i2c_port = I2C_NUM_0,
+        .sda_io_num = 8,
+        .scl_io_num = 18,
+        .clk_source = I2C_CLK_SRC_DEFAULT,
+        .glitch_ignore_cnt = 7,
+        .flags.enable_internal_pullup = true,
+    };
+    i2c_master_bus_handle_t bus;
+    ESP_ERROR_CHECK(i2c_new_master_bus(&cfg, &bus));
+    esp_err_t err = screen_init(bus);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "no screen: %s", esp_err_to_name(err)); // the log still tells
+    }
+}
+
+// put_lines fills lines with where each put line's record starts, if it is not
+// NULL, and returns how many there are.
+static int put_lines(const char **lines)
+{
+    const char *p = (const char *)fixture_start, *eol;
+    int n = 0;
+    while (p < (const char *)fixture_end) {
+        const char *q = next_line(&p, &eol);
+        if (eol - q > 4 && memcmp(q, "put\t", 4) == 0) {
+            if (lines != NULL) {
+                lines[n] = q + 4;
+            }
+            n++;
+        }
+    }
+    return n;
+}
+
+// change makes the test's i'th change, counting from the first ever: record i,
+// round and round, with a number of spaces that differs from round to round.
+static bool change(const char **lines, int n, uint32_t i, int32_t *result)
+{
+    const char *q = lines[i % n];
+    const char *eol = memchr(q, '\n', (const char *)fixture_end - q);
+    return put_line(q, eol ? eol : (const char *)fixture_end, 1 + i / n % 4, result);
+}
+
+// pull_check is what must hold after a power cut. batches is how many NVS says
+// were synced.
+static bool pull_check(const char **lines, int n, uint32_t batches)
+{
+    if (boot_keys != n) {
+        ESP_LOGE(TAG, "the log holds %" PRId32 " keys, want %d", boot_keys, n);
+        return false;
+    }
+    for (uint32_t i = batches > 0 ? (batches - 1) * BATCH : 0; i < batches * BATCH; i++) {
+        int32_t result;
+        if (!change(lines, n, i, &result) || result != 2) { // 2: the log holds exactly this
+            ESP_LOGE(TAG, "change %" PRIu32 " was synced and is lost", i);
+            return false;
+        }
+    }
+    return check_pass();
+}
+
+// pull_change makes changes and compacts until the power goes. It returns only
+// when something fails.
+static void pull_change(const char **lines, int n, uint32_t batches)
+{
+    int32_t compacted = 1; // finished, so start one
+    for (;; batches++) {
+        for (uint32_t i = batches * BATCH; i < (batches + 1) * BATCH; i++) {
+            int32_t result;
+            if (!change(lines, n, i, &result) || result < 0) {
+                return;
+            }
+            uint32_t argv[1] = {compacted == 1 ? 1 : PULL_RECORDS}; // force, or how many
+            if (!call(compacted == 1 ? fn_compact : fn_compact_step, 1, argv)) {
+                return;
+            }
+            if (compacted == 1) {
+                if ((int32_t)argv[0] != 1) {
+                    ESP_LOGE(TAG, "a compaction did not start");
+                    return;
+                }
+                compacted = 0;
+            } else {
+                compacted = (int32_t)argv[0];
+                if (compacted < 0) {
+                    ESP_LOGE(TAG, "a compaction failed");
+                    return;
+                }
+            }
+            yield_sometimes();
+        }
+        if (!file_sync(0)) {
+            return;
+        }
+        set_note("batches", batches + 1);
+        screen_count(7, "CHANGES", (batches + 1) * BATCH);
+    }
+}
+
+static void pull_run(void)
+{
+    ESP_ERROR_CHECK(nvs_flash_init());
+    ESP_ERROR_CHECK(nvs_open("pull", NVS_READWRITE, &nvs));
+    screen_start();
+    screen_line(0, "POWER PULL TEST");
+
+    int n = put_lines(NULL);
+    const char **lines = heap_caps_malloc(n * sizeof(*lines), MALLOC_CAP_SPIRAM);
+    if (lines == NULL) {
+        ESP_LOGE(TAG, "no memory for the fixture's lines");
+        return;
+    }
+    put_lines(lines);
+
+    bool first = note("records") != n; // or another fixture: start over
+    screen_line(2, first ? "FIRST SYNC..." : "CHECKING...");
+    bool ok = store_open(!first) && load() && boot("pull");
+    if (first) {
+        ESP_ERROR_CHECK(nvs_erase_all(nvs));
+        ok = ok && put_pass("sync   ", false);
+        if (ok) {
+            set_note("records", n); // last: a cut before this starts over
+        }
+    } else {
+        ok = ok && pull_check(lines, n, note("batches"));
+        const char *which = !ok ? "failed" : esp_reset_reason() == ESP_RST_POWERON ? "pulls" : "resets";
+        set_note(which, note(which) + 1);
+    }
+
+    ESP_LOGI(TAG, "pull: %s; reset reason %d; so far %" PRIu32 " power pulls and %" PRIu32 " resets passed, %" PRIu32
+                  " failed; %" PRIu32 " changes synced",
+             ok ? "OK" : "FAILED", esp_reset_reason(), note("pulls"), note("resets"), note("failed"),
+             note("batches") * BATCH);
+    screen_count(4, "PULLS OK", note("pulls"));
+    screen_count(5, "RESETS OK", note("resets"));
+    screen_count(6, "FAILED", note("failed"));
+    if (ok) {
+        screen_line(2, "OK. PULL ANY TIME");
+        pull_change(lines, n, note("batches"));
+        ESP_LOGE(TAG, "pull: FAILED while running");
+        set_note("failed", note("failed") + 1);
+        screen_count(6, "FAILED", note("failed"));
+    }
+    screen_line(2, "FAILED. STOPPED.");
+}
+
 static void *run_thread(void *arg)
 {
     (void)arg;
-    run();
+    if (SPIKE_PULL) {
+        pull_run();
+    } else {
+        run();
+    }
     return NULL;
 }
 

@@ -201,6 +201,31 @@ idf.py -C spike/wamr/esp -p COM5 -DSPIKE_KEEP=1 build flash monitor
 
 `-DSPIKE_KEEP=0` goes back to the full run; the build remembers the last one.
 
+To pull the power on it, build the power-pull test, with a small fixture so a
+boot is quick:
+
+```powershell
+go run ./spike/wamr/fixture -n 2000 -out spike/wamr/fixture.txt
+```
+
+```powershell
+idf.py -C spike/wamr/esp -p COM5 -DSPIKE_KEEP=0 -DSPIKE_PULL=1 build flash
+```
+
+It changes records and compacts without stopping. After every 20 changes it
+syncs the log, then notes that in NVS. At each boot it checks that no key is
+missing, that the last changes noted are in the log, and that decisions are
+right. The F8's screen counts the boots that passed, power pulls apart from
+other resets, and it stops at the first failure. Cut all the power, USB and
+supply, at any moment, and again. A cut during the checks is not counted. Do
+not leave it running for weeks: it writes to flash all the time.
+
+On the F8 so far: 5 power pulls and 7 resets passed, none failed, over 5,640
+changes.
+
+To start the counts over, erase NVS (`esptool erase-region 0x9000 0x6000`) with
+this app already on the board. `-DSPIKE_PULL=0` goes back to the full run.
+
 The app embeds `core.wasm` and `fixture.txt`, so build both first. It formats
 the store partition, so every run starts from an empty log. It runs the same
 steps as `run/` and logs the same numbers, plus the time each `fsync` takes,
