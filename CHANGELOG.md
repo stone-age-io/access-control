@@ -12,6 +12,11 @@ record for that period, and this file starts where the versioned releases do.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-25
+
+**Before you import with this version**, rename a `role` column that holds
+access roles to `roles`. There is no schema change.
+
 ### Changed
 
 - **The CSV import no longer moves a card between people.** With **Update
@@ -470,7 +475,8 @@ Also found in that audit:
 - **A database created before 2026-07-26**, when `cardholders` became an auth
   collection, cannot migrate onto this schema. Start from a fresh `pb_data`.
 
-[Unreleased]: https://github.com/stone-age-io/access-control/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/stone-age-io/access-control/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/stone-age-io/access-control/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/stone-age-io/access-control/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/stone-age-io/access-control/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/stone-age-io/access-control/compare/v0.5.0...v0.6.0
