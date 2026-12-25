@@ -35,6 +35,17 @@ import (
 // a returning visitor rather than duplicating them, and it leaves them a badge page
 // that honestly says the pass is over instead of a dead sign-in.
 //
+// It also checks them out. A visitor who is on site has `checked_in_at` set
+// (1750000050), and ending the visit clears it along with the pass, in one
+// transaction, so nobody is left on the "who is here" list holding a dead pass.
+//
+// The console's Check out calls it when the pass ends today. When the pass is good for
+// another day it clears the two fields with an ordinary PATCH instead and the pass
+// survives, so a contractor here for a fortnight is not reissued every morning. Checking
+// IN has no route either: the same PATCH, already gated on `enroll` and already recorded
+// by internal/changelog. A visitor with no email is likewise an ordinary create, with no
+// pass to mint.
+//
 // Deleting the person is a separate, later, retention decision — and it now works
 // properly, because `credentials.user` cascades (1750000036), so removing a visitor
 // removes their card with them. Before the collapse this was the tangled part of the
@@ -164,7 +175,28 @@ type revokeVisitorResponse struct {
 	CardholderID string `json:"cardholderId"`
 }
 
-// revokeVisitor ends a visit early: it revokes the credentials and KEEPS the person.
+// endVisit revokes a visitor's credentials and checks them out, in one transaction. A
+// visitor who was recorded without a pass has no credentials, and one whose visit is
+// cancelled before they arrive is not checked in; both are ordinary cases, not errors.
+func endVisit(app core.App, ch *core.Record) error {
+	return app.RunInTransaction(func(tx core.App) error {
+		if err := revokeCredentials(tx, ch.Id); err != nil {
+			return err
+		}
+		if ch.GetDateTime("checked_in_at").IsZero() && ch.GetString("checked_in_location") == "" {
+			return nil
+		}
+		ch.Set("checked_in_at", "")
+		ch.Set("checked_in_location", "")
+		if err := tx.Save(ch); err != nil {
+			return fmt.Errorf("check out: %w", err)
+		}
+		return nil
+	})
+}
+
+// revokeVisitor ends a visit: it revokes the credentials, checks the visitor out if they
+// were on site, and KEEPS the person.
 // See the file header for why that is the end-of-visit verb rather than delete.
 func (h *handler) revokeVisitor(e *core.RequestEvent) error {
 	if err := authz.RequireCapability(e, authz.CapEnroll); err != nil {
@@ -184,14 +216,24 @@ func (h *handler) revokeVisitor(e *core.RequestEvent) error {
 			"only a visitor pass can be revoked this way; revoke a staff credential on the credential itself", nil)
 	}
 
-	if err := revokeCredentials(h.app, ch.Id); err != nil {
-		return e.InternalServerError("failed to revoke the visitor pass", err)
-	}
-
-	h.writeBadgeAudit(e, "update", ch.Id, map[string]any{
+	after := map[string]any{
 		"action": "revoke_visitor_pass",
 		"email":  ch.Email(),
-	})
+	}
+	// Read before endVisit clears them. This row is the only record of this check-out,
+	// and the fields it empties are the only other place the arrival was written down.
+	if at := ch.GetDateTime("checked_in_at"); !at.IsZero() {
+		after["checkedInAt"] = at.String()
+		if loc, err := h.app.FindRecordById("locations", ch.GetString("checked_in_location")); err == nil {
+			after["checkedOutFrom"] = loc.GetString("code")
+		}
+	}
+
+	if err := endVisit(h.app, ch); err != nil {
+		return e.InternalServerError("failed to end the visit", err)
+	}
+
+	h.writeBadgeAudit(e, "update", ch.Id, after)
 	h.log.Info("visitor pass revoked", "cardholder", ch.Id)
 	return e.JSON(http.StatusOK, revokeVisitorResponse{CardholderID: ch.Id})
 }

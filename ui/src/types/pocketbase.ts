@@ -316,7 +316,13 @@ export interface Cardholder extends BaseRecord {
    */
   operator?: string
 
-  expand?: { roles?: Role[]; operator?: User }
+  // --- visitors: who is on site now. The current visit only; past ones are audit rows. ---
+  /** When this visitor was checked in; '' = not on site. Nothing clears it automatically. */
+  checked_in_at?: string
+  /** `locations` record id they were checked in at. */
+  checked_in_location?: string
+
+  expand?: { roles?: Role[]; operator?: User; checked_in_location?: Location }
 }
 
 /** An opaque string presented at a reader, mapped to one cardholder. */

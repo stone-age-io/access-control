@@ -46,12 +46,12 @@ defineProps<{
           </li>
         </ul>
       </div>
-      <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+      <div class="flex flex-col sm:flex-row sm:flex-wrap sm:items-start sm:justify-between gap-3">
         <div class="min-w-0">
           <h1 class="text-3xl font-bold break-words">{{ title }}</h1>
           <p v-if="subtitle" class="text-base-content/70 mt-1">{{ subtitle }}</p>
         </div>
-        <div class="flex items-center gap-2 flex-shrink-0">
+        <div class="flex flex-wrap items-center gap-2">
           <slot name="actions" />
           <HelpButton />
         </div>

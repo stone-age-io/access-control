@@ -70,6 +70,29 @@ export function visitorPassState(
   return { label: 'active', tone: 'success', credential: newest }
 }
 
+/**
+ * Still on site after the pass ran out. Asked of the DATE rather than of the `expired`
+ * label, because the hourly sweep (internal/badgesweep) marks a lapsed pass revoked, and
+ * somebody who has overstayed must not stop looking overdue an hour later.
+ */
+export function isOverdue(cardholder: Cardholder | null, pass: VisitorPass): boolean {
+  const until = pass.credential?.valid_until
+  return !!cardholder?.checked_in_at && !!until && new Date(until).getTime() < Date.now()
+}
+
+/**
+ * Is this pass good for another day? It is what decides whether checking out keeps it.
+ * "Today" is the browser's, like the date the operator typed when issuing it. No expiry
+ * means unbounded, as it does at the door.
+ */
+export function outlivesToday(credential: Credential | null): boolean {
+  if (credential?.status !== 'active') return false
+  if (!credential.valid_until) return true
+  const midnight = new Date()
+  midnight.setHours(24, 0, 0, 0)
+  return new Date(credential.valid_until).getTime() > midnight.getTime()
+}
+
 /** The state values the Visitors filter offers as chips, in the order they are shown. */
 export const VISITOR_STATES = ['active', 'not yet valid', 'expired', 'revoked', 'no pass'] as const
 export type VisitorStateFilter = (typeof VISITOR_STATES)[number]

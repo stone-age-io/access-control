@@ -436,6 +436,10 @@ type cardholderFixture struct {
 	ValidFromDays, ValidUntilDays int
 	Bounded                       bool
 
+	// CheckedInAt is the location code of a visitor who is on site now, so the
+	// "Here now" list has somebody on it.
+	CheckedInAt string
+
 	// Credential is the card value. Visitors and holders alike carry one.
 	Credential, CredentialType, CredentialLabel string
 	CredentialStatus                            string // active | revoked | suspended
@@ -503,7 +507,7 @@ var cardholders = []cardholderFixture{
 	// ---- visitors, in the three states a pass can be in
 	{ExternalID: "nw-visit-live", Name: "Sandra Okonkwo (Auditor)", Email: "sandra@auditco.example",
 		Roles: []string{"nw-staff"}, Status: "active", Kind: "visitor", BadgeLogin: true,
-		Bounded: true, ValidFromDays: -1, ValidUntilDays: 3,
+		Bounded: true, ValidFromDays: -1, ValidUntilDays: 3, CheckedInAt: "KC-OFFICE",
 		Credential: "NW-VISIT-001", CredentialType: "wiegand", CredentialLabel: "Audit visit", CredentialStatus: "active"},
 
 	{ExternalID: "nw-visit-expired", Name: "Dale Whitmore (Vendor)", Email: "dale@vendorco.example",

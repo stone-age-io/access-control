@@ -43,7 +43,7 @@ What you get:
 - a holiday calendar, eight roles and six access groups (including the arm-only
   cleaning crew)
 - fifteen cardholders: thirteen with badge logins, three of them visitors in
-  three different pass states
+  three different pass states, one of whom is checked in at `KC-OFFICE`
 - about 240 backdated events (`--events` changes the count) that always carry
   eight distinct decision reason codes, plus three unacknowledged alarms
 

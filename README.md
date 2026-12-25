@@ -252,8 +252,12 @@ locally.
 
 ### Visitors
 
-A visitor is a cardholder. **New Visitor Pass** (`/visitors/new`) mints a
-time-bound pass, and the visitor's Cardholder page reissues or revokes it.
+A visitor is a cardholder. **New Visitor** (`/visitors/new`) mints a time-bound
+pass, and the visitor's Cardholder page reissues or revokes it. The same page
+checks them in at a location and out again, and the **Here now** filter on
+Cardholders lists who is on site. Someone who will be let in by hand can be
+checked in with just a name. See
+[Operators & Authorization](docs/operators.md#issuing-a-badge-login).
 
 `GET /api/badge/preview/{id}` shows an operator what a holder's own badge says.
 It reuses the holder's exact payload and the badge's own components, so it is

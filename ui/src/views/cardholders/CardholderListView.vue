@@ -5,11 +5,13 @@ import { watchDebounced } from '@vueuse/core'
 import { usePagination } from '@/composables/usePagination'
 import { useToast } from '@/composables/useToast'
 import { useConfirm } from '@/composables/useConfirm'
+import { useVisitorVisit } from '@/composables/useVisitorVisit'
 import { useFileUrl } from '@/composables/useFileUrl'
 import { useAuthStore } from '@/stores/auth'
 import { pb } from '@/utils/pb'
-import { visitorPassState, VISITOR_STATES, type VisitorStateFilter } from '@/utils/visitorPass'
-import type { Cardholder, Credential, Role } from '@/types/pocketbase'
+import { visitorPassState, isOverdue, VISITOR_STATES, type VisitorStateFilter } from '@/utils/visitorPass'
+import { recall, remember } from '@/utils/remembered'
+import type { Cardholder, Credential, Location, Role } from '@/types/pocketbase'
 import type { Column } from '@/components/ui/ResponsiveList.vue'
 import BaseCard from '@/components/ui/BaseCard.vue'
 import ResponsiveList from '@/components/ui/ResponsiveList.vue'
@@ -43,23 +45,34 @@ import Avatar from '@/components/ui/Avatar.vue'
  * and recently-lapsed visit. It would be a lie on a name-sorted roster of thousands, where
  * "expired · 3" means "3 among the A's". So the chips, and the credentials query that feeds
  * them, exist only in the mode where they tell the truth.
+ *
+ * # "Here now"
+ *
+ * The visitors who are checked in, longest visit first, optionally at one location. This is
+ * the list somebody reads aloud in a car park, so it is a server-side filter with a real
+ * total, and it errs towards showing people: an expired pass does not take anyone off it
+ * (they are marked overdue), and a remembered location is dropped if it no longer exists
+ * rather than quietly emptying the page.
  */
 
-type KindFilter = 'permanent' | 'visitor' | 'all'
+type KindFilter = 'permanent' | 'visitor' | 'here' | 'all'
 
 const KIND_FILTERS: { value: KindFilter; label: string }[] = [
   // "Permanent" rather than "Staff": the population includes contractors, residents, and
   // students, and the axis is really how long the pass lasts.
   { value: 'permanent', label: 'Permanent' },
   { value: 'visitor', label: 'Visitors' },
+  { value: 'here', label: 'Here now' },
   { value: 'all', label: 'All' },
 ]
 
 const FILTER_STORAGE_KEY = 'sa.cardholders.kind'
+const HERE_LOCATION_KEY = 'sa.cardholders.here.location'
 
 const router = useRouter()
 const toast = useToast()
 const { confirm } = useConfirm()
+const { checkOut, revokePass } = useVisitorVisit()
 const auth = useAuthStore()
 // cardholders.photo is a protected file — its URL needs a session file token.
 const { url: fileUrl } = useFileUrl()
@@ -82,7 +95,13 @@ function storedKind(): KindFilter {
 const kindFilter = ref<KindFilter>(storedKind())
 
 const canManage = computed(() => auth.can('enroll'))
-const isVisitorMode = computed(() => kindFilter.value === 'visitor')
+const isHereMode = computed(() => kindFilter.value === 'here')
+/** Every row is a visitor: the Visitors filter, and Here now within it. */
+const isVisitorMode = computed(() => kindFilter.value === 'visitor' || isHereMode.value)
+
+/** Offered under Here now, and only when there is more than one site to choose from. */
+const locations = ref<Location[]>([])
+const hereLocation = ref('')
 
 /**
  * The `kind` clause. Written as `kind != "visitor"` rather than a list of wanted kinds,
@@ -92,6 +111,24 @@ const isVisitorMode = computed(() => kindFilter.value === 'visitor')
 function kindClause(k: KindFilter): string {
   if (k === 'visitor') return 'kind = "visitor"'
   if (k === 'permanent') return 'kind != "visitor"'
+  if (k === 'here') {
+    return joined(
+      'kind = "visitor"',
+      'checked_in_at != ""',
+      hereLocation.value ? `checked_in_location = "${hereLocation.value}"` : '',
+    )
+  }
+  return ''
+}
+
+/** Everyone `kindClause(k)` leaves out, for the "more people match" hint. */
+function complementClause(k: KindFilter): string {
+  if (k === 'visitor') return 'kind != "visitor"'
+  if (k === 'permanent') return 'kind = "visitor"'
+  if (k === 'here') {
+    const elsewhere = hereLocation.value ? ` || checked_in_location != "${hereLocation.value}"` : ''
+    return `(kind != "visitor" || checked_in_at = ""${elsewhere})`
+  }
   return ''
 }
 
@@ -107,16 +144,25 @@ function joined(...clauses: string[]): string {
 
 function queryOpts() {
   return {
-    // Visitors sort newest-first: the question there is "who is here now", and a page of
-    // the 50 most recent visits answers it. A roster sorts by name.
-    sort: isVisitorMode.value ? '-created' : 'name',
-    expand: 'roles',
+    // Visitors sort newest-first: the question there is "who has a pass", and a page of
+    // the 50 most recent visits answers it. Here now leads with the longest visit, which is
+    // the one most likely to have been forgotten. A roster sorts by name.
+    sort: isHereMode.value ? 'checked_in_at' : isVisitorMode.value ? '-created' : 'name',
+    expand: 'roles,checked_in_location',
     filter: joined(kindClause(kindFilter.value), searchClause()),
   }
 }
 
 const columns = computed<Column<Cardholder>[]>(() =>
-  isVisitorMode.value
+  isHereMode.value
+    ? [
+        { key: 'name', label: 'Visitor' },
+        { key: 'location', label: 'Location' },
+        { key: 'since', label: 'Here since' },
+        { key: 'validUntil', label: 'Valid until' },
+        { key: 'state', label: 'Pass' },
+      ]
+    : isVisitorMode.value
     ? [
         { key: 'name', label: 'Visitor' },
         { key: 'email', label: 'Email' },
@@ -136,6 +182,22 @@ async function reload() {
   page.value = 1
   await load(queryOpts())
   await Promise.all([loadWindows(), countOtherKinds()])
+}
+
+async function loadLocations() {
+  try {
+    locations.value = await pb.collection('locations').getFullList<Location>({ sort: 'name,code' })
+  } catch {
+    locations.value = [] // no filter on offer, so none may be in force either
+  }
+  const last = recall(HERE_LOCATION_KEY)
+  hereLocation.value = locations.value.length > 1 && locations.value.some((l) => l.id === last) ? last : ''
+}
+
+function selectHereLocation(e: Event) {
+  hereLocation.value = (e.target as HTMLSelectElement).value
+  remember(HERE_LOCATION_KEY, hereLocation.value)
+  reload()
 }
 
 async function turnPage(next: boolean) {
@@ -196,9 +258,10 @@ async function countOtherKinds() {
     otherKindMatches.value = 0
     return
   }
-  const complement = kindFilter.value === 'visitor' ? 'kind != "visitor"' : 'kind = "visitor"'
   try {
-    const res = await pb.collection('cardholders').getList(1, 1, { filter: joined(complement, search) })
+    const res = await pb
+      .collection('cardholders')
+      .getList(1, 1, { filter: joined(complementClause(kindFilter.value), search) })
     otherKindMatches.value = res.totalItems
   } catch {
     otherKindMatches.value = 0 // a missing hint is better than a wrong one
@@ -222,9 +285,12 @@ function pass(b: Cardholder) {
 }
 
 function untilLabel(b: Cardholder): string {
-  const until = pass(b).credential?.valid_until
-  if (!until) return '—'
-  const d = new Date(until)
+  return dateLabel(pass(b).credential?.valid_until)
+}
+
+function dateLabel(raw?: string): string {
+  if (!raw) return '—'
+  const d = new Date(raw)
   return isNaN(d.getTime()) ? '—' : d.toLocaleString()
 }
 
@@ -248,34 +314,21 @@ function rolesOf(c: Cardholder): Role[] {
   return c.expand?.roles || []
 }
 
+/** Where they were checked in. Blank only when that location has since been deleted. */
+function siteLabel(c: Cardholder): string {
+  const l = c.expand?.checked_in_location
+  return l?.name || l?.code || '—'
+}
+
 function isVisitor(c: Cardholder): boolean {
   return c.kind === 'visitor'
 }
 
-/**
- * End the visit early: revokes the credential, keeps the person.
- *
- * Keeping the record keeps the fact that they were here, and lets a repeat visit refresh the
- * same person rather than duplicating them — which is why revoke exists alongside delete
- * rather than instead of it.
- */
-async function revoke(c: Cardholder) {
-  const ok = await confirm({
-    title: 'Revoke this pass?',
-    message: `End the visit for ${c.name || c.email}?`,
-    details:
-      'Their pass stops opening doors immediately, including their QR code. They keep their sign-in, and their badge will say the pass is no longer valid.',
-    confirmText: 'Revoke pass',
-    variant: 'warning',
-  })
-  if (!ok) return
+/** Check out, or revoke the pass of somebody who is not here (see useVisitorVisit). */
+async function finishVisit(c: Cardholder) {
   working.value = true
   try {
-    await pb.send(`/api/badge/visitors/${c.id}/revoke`, { method: 'POST' })
-    toast.success('Visitor pass revoked')
-    await reload()
-  } catch (err: any) {
-    toast.error(err?.response?.message || err?.message || 'Failed to revoke the pass')
+    if (await (c.checked_in_at ? checkOut(c) : revokePass(c))) await reload()
   } finally {
     working.value = false
   }
@@ -291,7 +344,7 @@ async function handleDelete(c: Cardholder) {
     title: visitor ? 'Delete this visitor?' : 'Delete Cardholder',
     message: visitor ? `Delete ${c.name || c.email}?` : `Delete cardholder "${c.name || c.email}"?`,
     details: visitor
-      ? 'Their pass and their sign-in are deleted with them, and the record that they visited is gone. Revoke instead if they may return.'
+      ? 'Their pass and their sign-in are deleted with them, and the record that they visited is gone. Check them out or revoke the pass instead if they may return.'
       : 'Their credentials are deleted with them and will stop opening doors. This cannot be undone.',
     confirmText: visitor ? 'Delete visitor' : 'Delete',
     variant: 'danger',
@@ -310,7 +363,11 @@ async function handleDelete(c: Cardholder) {
 }
 
 watchDebounced(searchQuery, reload, { debounce: 300 })
-onMounted(reload)
+onMounted(async () => {
+  // First, because a remembered location is part of the Here now query.
+  await loadLocations()
+  await reload()
+})
 </script>
 
 <template>
@@ -318,7 +375,9 @@ onMounted(reload)
     v-model:search="searchQuery"
     title="Cardholders"
     :subtitle="
-      isVisitorMode
+      isHereMode
+        ? 'Visitors checked in and not yet checked out, longest visit first.'
+        : isVisitorMode
         ? 'Time-bound passes issued to guests and contractors.'
         : 'People who hold credentials — staff, contractors, and visitors.'
     "
@@ -328,9 +387,11 @@ onMounted(reload)
     :is-empty="cardholders.length === 0"
     :has-query="!!searchQuery"
     :empty-icon="isVisitorMode ? '👋' : '🪪'"
-    :empty-title="isVisitorMode ? 'No visitor passes' : 'No cardholders yet'"
+    :empty-title="isHereMode ? 'No visitors here now' : isVisitorMode ? 'No visitor passes' : 'No cardholders yet'"
     :empty-message="
-      isVisitorMode
+      isHereMode
+        ? 'Nobody is checked in' + (hereLocation ? ' at this location.' : '.')
+        : isVisitorMode
         ? 'Issue a time-bound pass to a guest or contractor. Their access expires on its own.'
         : 'Add the people who hold credentials, then assign them roles.'
     "
@@ -343,7 +404,7 @@ onMounted(reload)
         to="/visitors/new"
         class="btn btn-outline w-full sm:w-auto"
       >
-        <span class="text-lg">+</span><span>Visitor Pass</span>
+        <span class="text-lg">+</span><span>Visitor</span>
       </router-link>
       <router-link to="/cardholders/new" class="btn btn-primary w-full sm:w-auto">
         <span class="text-lg">+</span><span>New Cardholder</span>
@@ -351,7 +412,7 @@ onMounted(reload)
     </template>
     <template #empty-action>
       <router-link v-if="isVisitorMode && canManage" to="/visitors/new" class="btn btn-primary">
-        New Visitor Pass
+        New Visitor
       </router-link>
       <router-link v-else-if="!isVisitorMode" to="/cardholders/new" class="btn btn-primary">
         Create Cardholder
@@ -374,11 +435,23 @@ onMounted(reload)
           </button>
         </div>
 
+        <select
+          v-if="isHereMode && locations.length > 1"
+          :value="hereLocation"
+          class="select select-bordered select-sm w-full sm:w-56"
+          aria-label="Location"
+          @change="selectHereLocation"
+        >
+          <option value="">All locations</option>
+          <option v-for="l in locations" :key="l.id" :value="l.id">{{ l.name || l.code }}</option>
+        </select>
+
         <!-- Pass state: derived from another collection, so it narrows the LOADED page only.
              Offered under Visitors alone, where `-created` makes that honest. Each chip
              carries its count, so choosing one is never a guess at whether it will show
-             anything. -->
-        <div v-if="isVisitorMode" class="flex flex-wrap items-center gap-1">
+             anything. Not under Here now: that list is about people, and narrowing it by
+             their pass is how somebody gets missed. -->
+        <div v-if="kindFilter === 'visitor'" class="flex flex-wrap items-center gap-1">
           <button
             type="button"
             class="btn btn-sm"
@@ -409,7 +482,7 @@ onMounted(reload)
         {{ otherKindMatches }}
         {{ otherKindMatches === 1 ? 'more person matches' : 'more people match' }}
         “{{ searchQuery }}”
-        {{ kindFilter === 'visitor' ? 'outside Visitors' : 'under Visitors' }}.
+        {{ isHereMode ? 'outside this list' : kindFilter === 'visitor' ? 'outside Visitors' : 'under Visitors' }}.
       </span>
       <button type="button" class="btn btn-sm btn-ghost" @click="selectKind('all')">Show all</button>
     </div>
@@ -452,11 +525,32 @@ onMounted(reload)
           <span class="text-sm">{{ untilLabel(item) }}</span>
         </template>
 
+        <template #cell-location="{ item }">
+          <span class="text-sm">{{ siteLabel(item) }}</span>
+        </template>
+        <template #card-location="{ item }">
+          <span class="text-sm">{{ siteLabel(item) }}</span>
+        </template>
+        <template #cell-since="{ item }">
+          <span class="text-sm">{{ dateLabel(item.checked_in_at) }}</span>
+        </template>
+        <template #card-since="{ item }">
+          <span class="text-sm">{{ dateLabel(item.checked_in_at) }}</span>
+        </template>
+
         <template #cell-state="{ item }">
-          <SoftBadge :tone="pass(item).tone" dot>{{ pass(item).label }}</SoftBadge>
+          <div class="flex flex-wrap gap-1">
+            <SoftBadge v-if="isOverdue(item, pass(item))" tone="error" dot>overdue</SoftBadge>
+            <SoftBadge v-else :tone="pass(item).tone" dot>{{ pass(item).label }}</SoftBadge>
+            <SoftBadge v-if="!isHereMode && item.checked_in_at" tone="info">here</SoftBadge>
+          </div>
         </template>
         <template #card-state="{ item }">
-          <SoftBadge :tone="pass(item).tone" dot>{{ pass(item).label }}</SoftBadge>
+          <div class="flex flex-wrap gap-1 justify-end">
+            <SoftBadge v-if="isOverdue(item, pass(item))" tone="error" dot>overdue</SoftBadge>
+            <SoftBadge v-else :tone="pass(item).tone" dot>{{ pass(item).label }}</SoftBadge>
+            <SoftBadge v-if="!isHereMode && item.checked_in_at" tone="info">here</SoftBadge>
+          </div>
         </template>
 
         <template #cell-roles="{ item }">
@@ -487,7 +581,7 @@ onMounted(reload)
           <div class="flex flex-col items-center gap-2 py-2 text-center opacity-60">
             <span class="text-4xl">🔍</span>
             <span class="text-sm">
-              No {{ isVisitorMode ? 'visitor passes' : 'people' }}<template v-if="stateFilter">
+              No {{ isHereMode ? 'visitors here' : isVisitorMode ? 'visitor passes' : 'people' }}<template v-if="stateFilter">
                 are “{{ stateFilter }}”</template
               ><template v-if="searchQuery"> matching “{{ searchQuery }}”</template>.
             </span>
@@ -495,15 +589,15 @@ onMounted(reload)
         </template>
 
         <template #actions="{ item }">
-          <!-- Revoke leads for a live visit — it is the common case — and Delete stays
-               quieter for everyone. -->
+          <!-- Ending the visit leads for a live one — it is the common case — and Delete
+               stays quieter for everyone. -->
           <button
-            v-if="canManage && isVisitor(item) && pass(item).label === 'active'"
+            v-if="canManage && isVisitor(item) && (item.checked_in_at || pass(item).label === 'active')"
             class="btn btn-xs"
             :disabled="working"
-            @click.stop="revoke(item)"
+            @click.stop="finishVisit(item)"
           >
-            Revoke
+            {{ item.checked_in_at ? 'Check out' : 'Revoke' }}
           </button>
           <router-link :to="`/cardholders/${item.id}/edit`" class="btn btn-xs">Edit</router-link>
           <button class="btn btn-xs text-error" :disabled="working" @click.stop="handleDelete(item)">Delete</button>
@@ -518,7 +612,7 @@ onMounted(reload)
         </template>
         <template v-else>
           {{ visible.length }} of {{ totalItems }}
-          {{ isVisitorMode ? 'visitor pass(es)' : 'cardholder(s)' }}
+          {{ isHereMode ? 'visitor(s) here now' : isVisitorMode ? 'visitor pass(es)' : 'cardholder(s)' }}
         </template>
       </ListPagination>
     </BaseCard>

@@ -176,7 +176,7 @@ accessd's own routes do not go through a collection, so each binds
 | `GET /api/models` | any operator | hardware-model catalogue (relay/input counts and labels per controller model) for the I/O map and index pickers |
 | `POST /api/simulate` | any operator | access simulator; a decision oracle, so operator-only |
 | `POST /api/badge/visitors` | `enroll` | mint a visitor: cardholder + time-bound credential, in one transaction |
-| `POST /api/badge/visitors/{id}/revoke` | `enroll` | end a visit: revoke the pass, keep the person |
+| `POST /api/badge/visitors/{id}/revoke` | `enroll` | end a visit: revoke the pass, check them out, keep the person |
 | `POST /api/badge/invite/{id}` | `enroll` | email a badge holder where to sign in (never the password) |
 | `GET /api/badge/preview/{id}` | `enroll` | **read** what that cardholder's own badge shows them |
 
@@ -395,19 +395,20 @@ The two kinds of badge come from different flows:
 
 | | **Visitor** | **Staff holder** |
 |---|---|---|
-| Where | **Cardholders → Visitor Pass** | **Cardholder form → Badge login** (a checkbox) |
+| Where | **Cardholders → Visitor** | **Cardholder form → Badge login** (a checkbox) |
 | Route | `POST /api/badge/visitors` | none; it is a field update |
 | Creates | the person + a time-bound credential, in one transaction | nothing; the person already exists |
 | Access from | a curated `visitor_preset` role, chosen at mint | the roles already on that cardholder |
 | QR encodes | the credential value (works at a scanner) | the cardholder id (opens nothing) |
 | Usual sign-in | emailed one-time code | password |
 | Extending it | **Reissue**: a new pass, the old code revoked | issue or extend a credential |
-| Ending it | **Revoke** (pass dies, person kept) or **Delete** (both) | untick the checkbox; the credential is untouched |
+| Ending it | **Revoke** (pass dies, person kept; **Check out** does the same on the pass's last day) or **Delete** (both) | untick the checkbox; the credential is untouched |
 
 **One page, one filter.** Only minting is a separate flow. After that a
 visitor is an ordinary row on **Cardholders**, under its **Visitors** filter
 (server-side on `kind`, remembered per browser, defaulting to **Permanent** so a
-lobby of guests does not bury the roster). Their page is the cardholder page,
+lobby of guests does not bury the roster), or under **Here now** while they are
+checked in. Their page is the cardholder page,
 which adds the pass state, its window and the visit actions when
 `kind = "visitor"`. Search spans every kind whatever the filter shows, and says
 how many matches it is hiding. The pass-state chips are the one thing scoped to
@@ -462,8 +463,39 @@ nothing. To revoke access, set `credentials.status = revoked` or suspend the
 cardholder; that is what propagates through the mirror to the edge. Giving a
 login and taking it back are the same act, so both are `enroll`.
 
-**End a visit with Revoke, not Delete.** Revoke kills the pass and keeps the
-person, so the visit stays on the record and a returning visitor is recognized
+**A pass is not an arrival.** It says when someone may come in, is often issued
+days ahead, and can run out while they are still in the building. So being on
+site is recorded separately, by the person at the desk:
+
+- **Check in**, on the visitor's page or straight after issuing the pass, sets
+  `checked_in_at` and `checked_in_location` on the cardholder. It asks for the
+  location, and the browser remembers the last one used. Checking in someone who
+  is already on site moves them. It is an ordinary field update, so it needs
+  `enroll` and has no route of its own.
+- **Check out** clears both fields. What happens to the pass depends on when it
+  ends. If it ends today it is revoked, through the revoke route, so nobody
+  leaves with a working one. If it runs past today it keeps working, so a
+  contractor on a two-week pass doesn't need a new one each morning. The
+  confirmation says which it will be. "Today" is the operator's browser's day.
+- **Revoke** ends the pass whatever its dates, and checks the visitor out if they
+  are on site. Use it for someone on a longer pass who won't be back.
+- **Here now** lists everyone checked in, longest visit first, at every location
+  or at one. Nothing takes a person off it but a check-out. When a pass expires
+  they stay, marked **overdue**: an expiry says nothing about where its holder
+  is.
+
+The two fields hold the current visit only. Earlier visits are in the
+[change log](#8-control-plane-audit-log-audit_logs), for as long as it is kept.
+The list covers visitors. It does not say which staff are in the building.
+
+**A visitor with no pass.** Turn off **Give them a pass** for someone who will be
+let in by hand, or who won't give an address. They are created already checked
+in, with a name and a location and no email, credential or sign-in, so they are
+on the list with everyone else. With no email they can't be recognized when they
+return, so search for them by name first. To give them a pass later, add an email
+to their record, then use **Issue pass**.
+
+**End a visit with Check out or Revoke, not Delete.** Both keep the person, so the visit stays on the record and a returning visitor is recognized
 rather than duplicated. Delete removes the person *and their credentials*:
 `credentials.user` cascades
 ([`1750000036`](../pbmigrations/1750000036_credential_cascade.go)), because a
@@ -587,7 +619,7 @@ route in `request_url`:
 |---|---|---|
 | alarm ack, area arm/disarm/arm-clear (`internal/commandapi`) | `events`, `areas` | `after` is the fields written |
 | badge unlock / arm / disarm / pulse | `portals`, `areas`, `aux_output` | **every attempt, denials included**; `record_id` is the target's *code*, `after.action` names it |
-| visitor mint · revoke, invite, badge preview, holder password change | `cardholders` | `after.action`; never the credential value or a password |
+| visitor mint · revoke, invite, badge preview, holder password change | `cardholders` | `after.action`; never the credential value or a password. A revoke of someone who was checked in adds `after.checkedInAt` and `after.checkedOutFrom` (the location code) |
 | entry-disarm (`internal/disarm`) | `areas` | no request: `actor_email: entry-disarm`, a synthetic `request_url` of `/disarm/grant`, attributed to the cardholder + portal (`after.by_user`, `after.at_portal`) |
 
 The one-shot disarm release (clearing `areas.arm_override`) and the visitor

@@ -4,9 +4,10 @@ import { useRouter, useRoute } from 'vue-router'
 import { pb } from '@/utils/pb'
 import { useToast } from '@/composables/useToast'
 import { useConfirm } from '@/composables/useConfirm'
+import { useVisitorVisit } from '@/composables/useVisitorVisit'
 import { useFileUrl } from '@/composables/useFileUrl'
 import { policyKey } from '@/utils/policyKey'
-import { visitorPassState } from '@/utils/visitorPass'
+import { visitorPassState, isOverdue, outlivesToday } from '@/utils/visitorPass'
 import type { Cardholder, Credential, Role, AccessGroup, Portal } from '@/types/pocketbase'
 import type { BadgeInviteResponse } from '@/types/badge'
 import DetailLayout from '@/components/ui/DetailLayout.vue'
@@ -16,6 +17,7 @@ import RecordMeta from '@/components/ui/RecordMeta.vue'
 import RelationList from '@/components/ui/RelationList.vue'
 import SoftBadge from '@/components/ui/SoftBadge.vue'
 import Avatar from '@/components/ui/Avatar.vue'
+import CheckInLocationSelect from '@/components/common/CheckInLocationSelect.vue'
 import BadgePreviewModal from '@/components/common/BadgePreviewModal.vue'
 import VisitorReissueModal from '@/views/visitors/VisitorReissueModal.vue'
 import { useAuthStore } from '@/stores/auth'
@@ -33,8 +35,9 @@ import type { SoftTone } from '@/utils/badges'
  * how the same person ends up described two ways on two screens.
  *
  * So the visit is a SECTION here, not a page: when `kind = "visitor"` this page grows the
- * pass state, its window, and the four things you do to a visit — see their badge, mail them
- * the link again, reissue, revoke. Everything else is what it always was.
+ * pass state, its window, whether they are on site, and the things you do to a visit — check
+ * them in and out, see their badge, mail them the link again, reissue. Everything else is
+ * what it always was.
  *
  * # The one deliberate absence
  *
@@ -48,6 +51,7 @@ const router = useRouter()
 const route = useRoute()
 const toast = useToast()
 const { confirm } = useConfirm()
+const { checkIn, checkOut, revokePass } = useVisitorVisit()
 const auth = useAuthStore()
 // cardholders.photo is a protected file — its URL needs a session file token.
 const { url: fileUrl } = useFileUrl()
@@ -74,6 +78,15 @@ const kvKey = computed(() => (record.value ? policyKey('cardholders', record.val
  */
 const isVisitor = computed(() => record.value?.kind === 'visitor')
 const canManage = computed(() => auth.can('enroll'))
+
+/** On site now. The check-in is a field on this record; the pass has no say in it. */
+const isHere = computed(() => !!record.value?.checked_in_at)
+const hereAt = computed(() => {
+  const l = record.value?.expand?.checked_in_location
+  return l?.name || l?.code || 'an unknown location'
+})
+/** Where the desk is checking them in, or moving them to. */
+const checkInLocation = ref('')
 
 /**
  * The pass, as one state — shared with the list page so the two cannot describe the same
@@ -155,7 +168,7 @@ async function load() {
   try {
     const [c, creds] = await Promise.all([
       pb.collection('cardholders').getOne<Cardholder>(recordId, {
-        expand: 'roles,roles.access_groups,roles.access_groups.portals,operator',
+        expand: 'roles,roles.access_groups,roles.access_groups.portals,operator,checked_in_location',
       }),
       // Fetched newest-first because a visitor's pass history reads that way — the current
       // pass leads and the revoked ones fall below it. Re-sorted by value below for an
@@ -187,9 +200,9 @@ async function handleDelete() {
     // outliving its holder is a key that opens doors and resolves to nobody. Their sign-in
     // goes too, because it is the same record. Say the card count, since that is the part
     // that surprises. For a visitor the surprise is the opposite one: what is destroyed is
-    // the record that they were ever here, so revoke is named as the alternative.
+    // the record that they were ever here, so the alternative is named.
     details: visitor
-      ? 'Their pass and their sign-in are deleted with them, and the record that they visited is gone. Revoke instead if they may return.'
+      ? 'Their pass and their sign-in are deleted with them, and the record that they visited is gone. Check them out or revoke the pass instead if they may return.'
       : credentials.value.length
         ? `Their ${credentials.value.length} credential${credentials.value.length === 1 ? '' : 's'} will be deleted with them and will stop opening doors. This cannot be undone.`
         : 'This cannot be undone.',
@@ -210,29 +223,27 @@ async function handleDelete() {
 }
 
 /**
- * End the visit: revokes the credentials, keeps the person. The primary destructive action
- * for a visitor, because an operator reaching for a button here almost always means "stop
- * them getting in", not "erase the visit".
+ * Check out, or revoke the pass. These lead over Delete for a visitor, because an operator
+ * reaching for a button here almost always means "stop them getting in", not "erase the
+ * visit".
  */
-async function revoke() {
+async function finishVisit(end: (c: Cardholder) => Promise<boolean>) {
   const ch = record.value
   if (!ch) return
-  const ok = await confirm({
-    title: 'Revoke this pass?',
-    message: `End the visit for ${ch.name || ch.email}?`,
-    details:
-      'Their pass stops opening doors immediately, including their QR code. They keep their sign-in, and their badge will say the pass is no longer valid.',
-    confirmText: 'Revoke pass',
-    variant: 'warning',
-  })
-  if (!ok) return
   working.value = true
   try {
-    await pb.send(`/api/badge/visitors/${ch.id}/revoke`, { method: 'POST' })
-    toast.success('Visitor pass revoked')
-    await load()
-  } catch (err: any) {
-    toast.error(err?.response?.message || err?.message || 'Failed to revoke the pass')
+    if (await end(ch)) await load()
+  } finally {
+    working.value = false
+  }
+}
+
+/** Check in, or move somebody who is already here to another site. */
+async function arrive() {
+  if (!checkInLocation.value) return
+  working.value = true
+  try {
+    if (await checkIn(recordId, checkInLocation.value)) await load()
   } finally {
     working.value = false
   }
@@ -296,12 +307,17 @@ onMounted(load)
         <button v-if="record.badge_login" class="btn btn-sm btn-ghost" :disabled="working" @click="resendInvite">
           Resend invite
         </button>
-        <button class="btn btn-sm btn-ghost" :disabled="working" @click="showReissue = true">Reissue</button>
+        <!-- A pass is matched to its holder by email, so without one there is nothing to
+             issue against. -->
+        <button v-if="record.email" class="btn btn-sm btn-ghost" :disabled="working" @click="showReissue = true">
+          {{ credentials.length ? 'Reissue' : 'Issue pass' }}
+        </button>
+        <!-- For somebody on site with a pass that ends today, Check out does this. -->
         <button
-          v-if="pass.label === 'active'"
+          v-if="pass.label === 'active' && (!isHere || outlivesToday(pass.credential))"
           class="btn btn-sm btn-ghost text-warning"
           :disabled="working"
-          @click="revoke"
+          @click="finishVisit(revokePass)"
         >
           Revoke
         </button>
@@ -311,6 +327,35 @@ onMounted(load)
         Delete
       </button>
     </template>
+
+    <!-- On site: first, because it is what the desk opened this page to do. -->
+    <BaseCard v-if="isVisitor">
+      <div class="flex flex-col gap-3 sm:flex-row sm:items-center">
+        <div class="min-w-0 flex-1">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="font-bold">{{ isHere ? `Here now, at ${hereAt}` : 'Not checked in' }}</span>
+            <SoftBadge v-if="isOverdue(record, pass)" tone="error" dot>overdue</SoftBadge>
+          </div>
+          <div v-if="isHere" class="text-sm text-base-content/60">Since {{ dateLabel(record.checked_in_at) }}</div>
+        </div>
+        <div v-if="canManage" class="flex flex-wrap items-center gap-2">
+          <!-- Keyed so a check-in, a move or a check-out starts the picker afresh. -->
+          <CheckInLocationSelect :key="record.checked_in_at" v-model="checkInLocation" :moving="isHere" />
+          <button
+            v-if="!isHere || (checkInLocation && checkInLocation !== record.checked_in_location)"
+            class="btn btn-sm"
+            :class="isHere ? 'btn-ghost' : 'btn-primary'"
+            :disabled="working || !checkInLocation"
+            @click="arrive"
+          >
+            {{ isHere ? 'Move' : 'Check in' }}
+          </button>
+          <button v-if="isHere" class="btn btn-sm btn-primary" :disabled="working" @click="finishVisit(checkOut)">
+            Check out
+          </button>
+        </div>
+      </div>
+    </BaseCard>
 
     <!-- Summary -->
     <BaseCard>
@@ -388,9 +433,16 @@ onMounted(load)
           "no pass has been issued". Add a credential below.
         </span>
       </div>
+      <!-- Recorded without a pass, on purpose. -->
+      <div v-else-if="isVisitor && !record.email" class="alert py-2 text-sm mt-4">
+        <span>
+          This visitor was recorded without a pass, so they need letting in. To issue one, add
+          their email address first.
+        </span>
+      </div>
       <!-- Only worth saying for a visitor: a staff card works on a lanyard whether or not
            its holder ever signs in, but a visitor's pass lives on their phone. -->
-      <div v-else-if="isVisitor && !hasBadgeLogin" class="alert alert-warning py-2 text-sm mt-4">
+      <div v-else-if="isVisitor && credentials.length && !hasBadgeLogin" class="alert alert-warning py-2 text-sm mt-4">
         <span>
           This visitor has no badge login, so they cannot sign in to see their pass at all.
           Turn on <strong>Badge login</strong> on their record.

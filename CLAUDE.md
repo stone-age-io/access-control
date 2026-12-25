@@ -551,9 +551,18 @@ events collection (UI) ◄── internal/audit ◄── ACC_EVENTS JetStream �
   visit stays on the record and a returning visitor is still recognised. Delete is the retention decision, and it
   now works — `credentials.user` cascades (`1750000036`), so removing a person removes their cards, through the
   ordinary delete path so the mirror prunes the `cred.{value}` keys.
+  Revoke also **checks out**: `endVisit` revokes and clears `cardholders.checked_in_at` / `checked_in_location`
+  (`1750000050`) in one transaction. The console's **Check out** uses it only when the pass ends today
+  (`outlivesToday`); a pass good for another day survives, and check-out is then a PATCH clearing the two fields.
+  Checking **in** is an ordinary PATCH too (already `enroll`-gated and change-logged),
+  and a visitor with **no pass** is an ordinary create with no email, so neither has a route. The fields hold the
+  current visit only and are control-plane only (`policykv.User` has no room for them). **Nothing may clear them
+  automatically**, the sweep included: an expired pass does not say its holder has left, and the "Here now" list is
+  what somebody reads out in an evacuation. For the same reason `isOverdue` asks the pass's DATE, not its state,
+  because the sweep turns `expired` into `revoked` within the hour.
   On the **console side** only the mint is a separate page (`/visitors/new`): a visitor is a `cardholders` row, so
   the visitor list and detail views were folded into the cardholder ones and the old routes redirect. The list
-  filters `kind` server-side (Permanent / Visitors / All, default Permanent, remembered in `localStorage`), the
+  filters `kind` server-side (Permanent / Visitors / Here now / All, default Permanent, remembered in `localStorage`), the
   detail page grows the pass state + Reissue/Revoke when `kind = "visitor"`, and `utils/visitorPass.ts` is the one
   derivation both read so they cannot describe a visit two ways. Two things stay asymmetric on purpose: **search
   always spans every kind** whatever the filter shows, reporting how many matches it is hiding (two pages meant a
@@ -708,6 +717,8 @@ rejected, which was not a missing column value but an unbounded audit-redelivery
 Then the **read-path** pass: `1750000045`–`1750000048` (events list, unacknowledged-alarm, control-plane and
 denied-tap indexes, each composite ending in its sort's tiebreak column; `1750000047` also drops three unused
 `audit_logs` indexes), and `1750000049` (`events.user_name`, the cardholder's name resolved at projection time).
+Then `1750000050` (`cardholders.checked_in_at` + `checked_in_location`, whether a visitor is on site and where; no
+cascade, so deleting a site leaves its visitors on the list).
 The dev fixtures `1750000010` (now an empty no-op; it seeded the `admin@local.dev` operator) and `1750000014`
 (seeded portals set NATS-only, `reader_address = -1`) sit among these, both guarded to touch only the seeded fixture.
 

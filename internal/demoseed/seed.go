@@ -591,6 +591,13 @@ func (s *seeder) seedCardholders() error {
 			return err
 		}
 
+		var checkedInAt string
+		if ch.CheckedInAt != "" {
+			if checkedInAt, err = byCode(s.locations, "location", ch.CheckedInAt); err != nil {
+				return err
+			}
+		}
+
 		rec, _, err := s.ensure("cardholders", "external_id = {:x}", dbx.Params{"x": ch.ExternalID},
 			func(r *core.Record) {
 				r.Set("external_id", ch.ExternalID)
@@ -598,6 +605,10 @@ func (s *seeder) seedCardholders() error {
 				r.Set("status", ch.Status)
 				r.Set("kind", ch.Kind)
 				r.Set("roles", roleIDs)
+				if checkedInAt != "" {
+					r.Set("checked_in_at", s.now.Add(-2*time.Hour).Format(time.RFC3339))
+					r.Set("checked_in_location", checkedInAt)
+				}
 				// cardholders is an AUTH collection, so PocketBase requires a
 				// non-blank password on every record whether or not the person can
 				// ever sign in. Record.SetPassword is just Set("password", ...);

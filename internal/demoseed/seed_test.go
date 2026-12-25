@@ -466,6 +466,15 @@ func TestVisitorPassesCoverLiveExpiredAndRevoked(t *testing.T) {
 	check("nw-visit-live", true, "active")
 	check("nw-visit-expired", false, "active") // expired by DATE, not by revocation
 	check("nw-visit-revoked", true, "revoked") // still in date, killed by status
+
+	// One of them is on site, or the Here now list is empty in the demo.
+	here, err := app.FindRecordsByFilter("cardholders", "checked_in_at != ''", "", 0, 0)
+	if err != nil {
+		t.Fatalf("checked-in visitors: %v", err)
+	}
+	if len(here) != 1 || here[0].GetString("external_id") != "nw-visit-live" || here[0].GetString("checked_in_location") == "" {
+		t.Errorf("checked in = %d visitor(s), want only nw-visit-live, at a location", len(here))
+	}
 }
 
 // An events list of nothing but grants shows a working system and teaches

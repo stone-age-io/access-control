@@ -12,6 +12,33 @@ record for that period, and this file starts where the versioned releases do.
 
 ## [Unreleased]
 
+### Added
+
+- **Visitor check-in.** A visitor's page has a **Check in** button that records
+  when they arrived and at which location, and **Cardholders** has a **Here
+  now** filter that lists everyone checked in, longest visit first, optionally
+  at one location. An expired pass doesn't take anyone off that list; they are
+  marked overdue until someone checks them out. The two new fields on
+  `cardholders` (`checked_in_at`, `checked_in_location`) hold the current visit,
+  and the change log keeps the past ones. Nothing about them reaches a
+  controller.
+- **Check out** takes a visitor off the list. A pass that ends today is
+  cancelled; one that runs past today keeps working, so someone on a two-week
+  pass doesn't need a new one each morning. The confirmation says which.
+- **Visitors with no pass.** Turn off **Give them a pass** on the New Visitor
+  form to check in someone who will be let in by hand. They need no email.
+
+### Changed
+
+- **Revoking a visitor's pass also checks them out.** The route is the same
+  (`POST /api/badge/visitors/{id}/revoke`), and its audit row now names the
+  arrival time and the location.
+
+### Fixed
+
+- **A long name on a detail page is no longer squeezed into a one-letter
+  column** when the page has many buttons. The buttons move below it.
+
 ## [0.6.1] - 2026-12-23
 
 A security release: PocketBase v0.43.3. Upgrade every accessd deployment.

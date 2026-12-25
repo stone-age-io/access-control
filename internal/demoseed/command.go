@@ -116,7 +116,7 @@ func preflight(app core.App) error {
 		{"aux_input", []string{"code", "point_type", "contact"}},
 		{"aux_output", []string{"code", "allow_remote"}},
 		{"access_groups", []string{"portals", "areas", "aux_outputs", "area_rights"}},
-		{"cardholders", []string{"external_id", "kind", "badge_login"}},
+		{"cardholders", []string{"external_id", "kind", "badge_login", "checked_in_at"}},
 		{"credentials", []string{"value", "valid_from", "valid_until"}},
 		{"events", []string{"kind", "source", "acknowledged"}},
 	}

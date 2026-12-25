@@ -1,15 +1,19 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { pb } from '@/utils/pb'
+import { useRouter } from 'vue-router'
 import { useToast } from '@/composables/useToast'
+import { useVisitorVisit } from '@/composables/useVisitorVisit'
+import { withCardholderPassword } from '@/utils/cardholderPassword'
 import { isoToLocalInput } from '@/utils/format'
-import type { Role } from '@/types/pocketbase'
+import type { Cardholder, Role } from '@/types/pocketbase'
 import type { MintVisitorRequest, MintVisitorResponse } from '@/types/badge'
 import FormLayout from '@/components/ui/FormLayout.vue'
 import BaseCard from '@/components/ui/BaseCard.vue'
 import FormField from '@/components/ui/FormField.vue'
 import DataField from '@/components/ui/DataField.vue'
 import QrCode from '@/components/ui/QrCode.vue'
+import CheckInLocationSelect from '@/components/common/CheckInLocationSelect.vue'
 
 /**
  * Mint a visitor pass: one POST that creates a cardholder and a time-bound credential in a
@@ -34,8 +38,19 @@ import QrCode from '@/components/ui/QrCode.vue'
  * stored indefinitely, forwarded, and synced to devices, so emailing a door-opening password
  * would outlive every control around it), and the QR of the badge LINK on the success card —
  * a link, not a token, so the visitor still has to prove the address or the password.
+ *
+ * # A visitor with no pass
+ *
+ * Somebody who will be walked in, or who will not give an address, still has to be on the
+ * "Here now" list. With "Give them a pass" off this is an ordinary cardholder create with
+ * `kind = "visitor"`, already checked in: there is no credential to mint, so nothing here
+ * needs the server route, and no email, so they have no sign-in either. It is a switch and
+ * not "leave the email blank" so that a forgotten address cannot quietly cost somebody
+ * their pass.
  */
 const toast = useToast()
+const router = useRouter()
+const { checkIn } = useVisitorVisit()
 
 const roles = ref<Role[]>([])
 const loadingRoles = ref(true)
@@ -43,6 +58,10 @@ const submitting = ref(false)
 const errors = ref<Record<string, string>>({})
 const result = ref<MintVisitorResponse | null>(null)
 const copied = ref(false)
+const withPass = ref(true)
+const checkInLocation = ref('')
+/** The person just issued a pass has also been checked in, from the success card. */
+const arrived = ref(false)
 
 const form = ref({
   name: '',
@@ -74,6 +93,10 @@ async function loadRoles() {
 function validate(): boolean {
   const e: Record<string, string> = {}
   if (!form.value.name.trim()) e.name = 'Name is required'
+  if (!withPass.value) {
+    if (!checkInLocation.value) e.location = 'Choose where they are'
+    return report(e)
+  }
   if (!form.value.email.trim()) e.email = 'Email is required — it is how the visitor receives their sign-in code'
   if (!form.value.role) e.role = 'Choose what the visitor may access'
   if (!form.value.validUntil) e.validUntil = 'A visitor pass must expire'
@@ -84,14 +107,52 @@ function validate(): boolean {
   if (form.value.password && form.value.password.length < 8) {
     e.password = 'Use at least 8 characters, or leave blank for an emailed code'
   }
+  return report(e)
+}
+
+function report(e: Record<string, string>): boolean {
   errors.value = e
   const first = Object.values(e)[0]
   if (first) toast.error(first)
   return !first
 }
 
+/** Record and check in somebody who gets no pass. One request, so they cannot be half in. */
+async function recordWithoutPass() {
+  submitting.value = true
+  try {
+    const rec = await pb.collection('cardholders').create<Cardholder>(
+      withCardholderPassword({
+        name: form.value.name.trim(),
+        kind: 'visitor',
+        status: 'active',
+        checked_in_at: new Date().toISOString(),
+        checked_in_location: checkInLocation.value,
+      }),
+    )
+    toast.success('Visitor checked in')
+    router.push(`/cardholders/${rec.id}`)
+  } catch (err: any) {
+    toast.error(err?.response?.message || err?.message || 'Failed to check in the visitor')
+  } finally {
+    submitting.value = false
+  }
+}
+
+async function arrive() {
+  if (!result.value || !checkInLocation.value) return
+  submitting.value = true
+  try {
+    arrived.value = await checkIn(result.value.cardholderId, checkInLocation.value)
+  } finally {
+    submitting.value = false
+  }
+}
+
 async function handleSubmit() {
-  if (!validate()) return
+  // Enter in the success card must not mint a second pass over the first.
+  if (result.value || !validate()) return
+  if (!withPass.value) return recordWithoutPass()
   submitting.value = true
   result.value = null
   copied.value = false
@@ -137,6 +198,7 @@ async function copyLink() {
 
 function reset() {
   result.value = null
+  arrived.value = false
   copied.value = false
   form.value = {
     name: '',
@@ -171,8 +233,8 @@ onMounted(() => {
 <template>
   <form @submit.prevent="handleSubmit">
     <FormLayout
-      title="New Visitor Pass"
-      :breadcrumbs="[{ label: 'Cardholders', to: '/cardholders' }, { label: 'New Visitor Pass' }]"
+      title="New Visitor"
+      :breadcrumbs="[{ label: 'Cardholders', to: '/cardholders' }, { label: 'New Visitor' }]"
     >
       <!-- Success -->
       <BaseCard v-if="result" title="Pass issued">
@@ -231,8 +293,23 @@ onMounted(() => {
             </div>
           </div>
 
+          <!-- A pass can be made days ahead, so issuing one does not say they are here. -->
+          <div v-if="arrived" class="alert alert-success py-2 text-sm">They are checked in.</div>
+          <div v-else class="flex flex-wrap items-center gap-2">
+            <span class="text-sm font-medium">Are they here now?</span>
+            <CheckInLocationSelect v-model="checkInLocation" />
+            <button
+              type="button"
+              class="btn btn-primary btn-sm"
+              :disabled="submitting || !checkInLocation"
+              @click="arrive"
+            >
+              Check in
+            </button>
+          </div>
+
           <div class="flex flex-wrap gap-2">
-            <button type="button" class="btn btn-primary btn-sm" @click="reset">Issue another</button>
+            <button type="button" class="btn btn-outline btn-sm" @click="reset">Issue another</button>
             <!-- One destination now: the visit and the person are one page, so the two
                  links that used to sit here went to the same record by two routes. -->
             <router-link :to="`/cardholders/${result.cardholderId}`" class="btn btn-outline btn-sm">
@@ -249,65 +326,78 @@ onMounted(() => {
             <FormField label="Name" required :error="errors.name">
               <input v-model="form.name" type="text" placeholder="Jane Guest" class="input input-bordered" />
             </FormField>
-            <FormField label="Email" required :error="errors.email"
+            <FormField v-if="withPass" label="Email" required :error="errors.email"
                        hint="Their sign-in code is emailed here. Nothing is stored in a link.">
               <input v-model="form.email" type="email" placeholder="jane@example.com" class="input input-bordered" />
             </FormField>
-          </div>
-        </BaseCard>
-
-        <BaseCard title="Access">
-          <div v-if="loadingRoles" class="flex justify-center p-4">
-            <span class="loading loading-spinner"></span>
-          </div>
-          <div v-else-if="!roles.length" class="alert alert-warning text-sm">
-            <span>
-              No visitor roles are configured. Edit a role and turn on <strong>Offer to visitors</strong> to make it
-              selectable here.
-            </span>
-          </div>
-          <div v-else class="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <FormField label="Access preset" required :error="errors.role"
-                       hint="What this visitor may open, for this visit only.">
-              <select v-model="form.role" class="select select-bordered">
-                <option value="">Choose…</option>
-                <option v-for="r in roles" :key="r.id" :value="r.id">{{ r.name || r.code }}</option>
-              </select>
-            </FormField>
-            <FormField label="Note" hint="Optional label on the credential (e.g. 'Acme HVAC service').">
-              <input v-model="form.label" type="text" class="input input-bordered" />
+            <FormField v-else label="Location" required :error="errors.location" hint="They are checked in here straight away.">
+              <CheckInLocationSelect v-model="checkInLocation" />
             </FormField>
           </div>
-        </BaseCard>
-
-        <BaseCard title="Validity">
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <FormField label="Valid from" hint="Leave blank to start immediately.">
-              <input v-model="form.validFrom" type="datetime-local" class="input input-bordered" />
-            </FormField>
-            <FormField label="Valid until" required :error="errors.validUntil"
-                       hint="Enforced at the door, not just here — the pass stops working at this time even if the controller is offline. Maximum 30 days.">
-              <input v-model="form.validUntil" type="datetime-local" class="input input-bordered" />
-            </FormField>
-          </div>
-        </BaseCard>
-
-        <!-- Optional, and the thing that makes this flow work with no mail server at all. -->
-        <BaseCard title="Sign-in">
           <FormField
-            label="Initial password"
-            :error="errors.password"
-            hint="Optional. Leave blank and the visitor is emailed a one-time code instead — which needs working mail. Set one to hand over at the desk; it is never emailed, and they can change it from their badge."
+            inline
+            class="mt-4"
+            label="Give them a pass"
+            hint="Turn off for someone who will be let in by hand. They need no email, and they still show under Here now."
           >
-            <input
-              v-model="form.password"
-              type="text"
-              autocomplete="off"
-              placeholder="Leave blank for an emailed code"
-              class="input input-bordered"
-            />
+            <input v-model="withPass" type="checkbox" class="toggle toggle-primary" />
           </FormField>
         </BaseCard>
+
+        <template v-if="withPass">
+          <BaseCard title="Access">
+            <div v-if="loadingRoles" class="flex justify-center p-4">
+              <span class="loading loading-spinner"></span>
+            </div>
+            <div v-else-if="!roles.length" class="alert alert-warning text-sm">
+              <span>
+                No visitor roles are configured. Edit a role and turn on <strong>Offer to visitors</strong> to make it
+                selectable here.
+              </span>
+            </div>
+            <div v-else class="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <FormField label="Access preset" required :error="errors.role"
+                         hint="What this visitor may open, for this visit only.">
+                <select v-model="form.role" class="select select-bordered">
+                  <option value="">Choose…</option>
+                  <option v-for="r in roles" :key="r.id" :value="r.id">{{ r.name || r.code }}</option>
+                </select>
+              </FormField>
+              <FormField label="Note" hint="Optional label on the credential (e.g. 'Acme HVAC service').">
+                <input v-model="form.label" type="text" class="input input-bordered" />
+              </FormField>
+            </div>
+          </BaseCard>
+
+          <BaseCard title="Validity">
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <FormField label="Valid from" hint="Leave blank to start immediately.">
+                <input v-model="form.validFrom" type="datetime-local" class="input input-bordered" />
+              </FormField>
+              <FormField label="Valid until" required :error="errors.validUntil"
+                         hint="Enforced at the door, not just here — the pass stops working at this time even if the controller is offline. Maximum 30 days.">
+                <input v-model="form.validUntil" type="datetime-local" class="input input-bordered" />
+              </FormField>
+            </div>
+          </BaseCard>
+
+          <!-- Optional, and the thing that makes this flow work with no mail server at all. -->
+          <BaseCard title="Sign-in">
+            <FormField
+              label="Initial password"
+              :error="errors.password"
+              hint="Optional. Leave blank and the visitor is emailed a one-time code instead — which needs working mail. Set one to hand over at the desk; it is never emailed, and they can change it from their badge."
+            >
+              <input
+                v-model="form.password"
+                type="text"
+                autocomplete="off"
+                placeholder="Leave blank for an emailed code"
+                class="input input-bordered"
+              />
+            </FormField>
+          </BaseCard>
+        </template>
       </template>
 
       <!-- A named slot must be a DIRECT child of FormLayout, so the result/form
@@ -315,9 +405,9 @@ onMounted(() => {
       <template #actions>
         <template v-if="!result">
           <router-link to="/cardholders" class="btn btn-ghost">Cancel</router-link>
-          <button type="submit" class="btn btn-primary" :disabled="submitting || !roles.length">
+          <button type="submit" class="btn btn-primary" :disabled="submitting || (withPass && !roles.length)">
             <span v-if="submitting" class="loading loading-spinner"></span>
-            <span v-else>Issue pass</span>
+            <span v-else>{{ withPass ? 'Issue pass' : 'Check in' }}</span>
           </button>
         </template>
       </template>

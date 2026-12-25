@@ -140,7 +140,7 @@ const routes: RouteRecordRaw[] = [
       // from someone trying to look up a guest. `new` before `:id` so the mint path is never
       // matched as a cardholder id.
       { path: 'visitors', redirect: '/cardholders' },
-      { path: 'visitors/new', name: 'VisitorNew', component: () => import('@/views/visitors/VisitorMintView.vue'), meta: { title: 'New Visitor Pass', capability: ENROLL } },
+      { path: 'visitors/new', name: 'VisitorNew', component: () => import('@/views/visitors/VisitorMintView.vue'), meta: { title: 'New Visitor', capability: ENROLL } },
       { path: 'visitors/:id', redirect: (to) => `/cardholders/${to.params.id}` },
 
       // Credentials (a credential belongs to one cardholder)
