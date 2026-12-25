@@ -12,6 +12,12 @@ record for that period, and this file starts where the versioned releases do.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-24
+
+Visitor check-in. The upgrade adds two fields to `cardholders` and needs no
+config change. Visitors who are already on site start as not checked in, so
+check them in by hand after upgrading.
+
 ### Added
 
 - **Visitor check-in.** A visitor's page has a **Check in** button that records
@@ -435,7 +441,8 @@ Also found in that audit:
 - **A database created before 2026-07-26**, when `cardholders` became an auth
   collection, cannot migrate onto this schema. Start from a fresh `pb_data`.
 
-[Unreleased]: https://github.com/stone-age-io/access-control/compare/v0.6.1...HEAD
+[Unreleased]: https://github.com/stone-age-io/access-control/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/stone-age-io/access-control/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/stone-age-io/access-control/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/stone-age-io/access-control/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/stone-age-io/access-control/compare/v0.4.0...v0.5.0
