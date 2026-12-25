@@ -509,6 +509,39 @@ querying `cardholders` where `kind = 'visitor'`.
 issued. Roles and effective access are not enough on their own. The cardholder
 page says so where the fix is one click away.
 
+### Importing people from a CSV
+
+**Cardholders → Import** creates and updates cardholders and their credentials
+from a staff list. It needs `enroll`, writes through the ordinary collection
+API, so every change is in the [change log](#8-control-plane-audit-log-audit_logs),
+and writes nothing until you have seen the preview.
+
+| Column | Is |
+|---|---|
+| `external_id` or `code` | the employee number |
+| `name`, `email` | one of them is required for a new person |
+| `status` | `active` or `suspended` |
+| `roles` | access role codes, separated by `;` |
+| `credential_value`, `credential_type`, `credential_status`, `credential_label` | a card. Repeat the person on another row for a second one |
+
+- **Matching** is on the employee number, then the email. With **Update
+  existing**, someone added by hand with only an email gets their number filled
+  in. An email that belongs to a person with a different number is an error.
+- **Blank cells change nothing** on a person who already exists.
+- **A card never moves between people.** The row is an error that names who has
+  it. Move it on the credential's own page.
+- **A visitor is never made staff.** Delete the visitor first, then import.
+- **People not in the file** are listed, if they are active and have an employee
+  number. With a full staff list those may be leavers. The import never
+  suspends them, because a partial list would lock out everyone it leaves out.
+- **One file can also feed the kiosk.** Each importer skips the other's columns.
+  Use `code` for the employee number. The kiosk's `role` (worker or foreman) and
+  `active` mean nothing here: access roles come from `roles`, and only `status`
+  suspends a cardholder.
+  Fill in the kiosk's columns on every row, a person's second card included,
+  because an empty cell resets that field there: a blank `active` means active.
+  Kiosks up to v0.6.0 also reset a field whose column is missing.
+
 ### Sign-in methods
 
 All three are enabled on `cardholders`

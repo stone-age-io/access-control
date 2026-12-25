@@ -12,6 +12,35 @@ record for that period, and this file starts where the versioned releases do.
 
 ## [Unreleased]
 
+### Changed
+
+- **The CSV import no longer moves a card between people.** With **Update
+  existing**, a row holding someone else's card used to take it from them, and
+  the preview said only "update". That is now an error that names the holder.
+- **The CSV import no longer makes a visitor staff.** A row that matched a
+  visitor's email gave them its roles and a card with no end date. If you
+  imported over existing people before, check your visitors for either.
+- **`role` is no longer another name for `roles`** in an import. It is the
+  kiosk's column for worker or foreman, so one staff file can now feed both.
+  Rename the column if your file uses it for access roles.
+
+### Added
+
+- **The import lists active people who are not in the file**, so a full staff
+  list shows you who may have left. It never suspends them.
+- **`code` works as the employee number** in an import, as it does in the
+  kiosk's.
+
+### Fixed
+
+- **Someone added by hand is matched by a staff file.** A row with an employee
+  number and the email of a person who had none was previewed as new, and then
+  failed. It now updates that person and fills in the number.
+- **The preview shows clashes the server would refuse**: an email that belongs
+  to someone else, one used twice in the file, and a card value with characters
+  it can't have.
+- **Accented names survive Excel's plain CSV format**, which is not UTF-8.
+
 ## [0.7.0] - 2026-12-24
 
 Visitor check-in. The upgrade adds two fields to `cardholders` and needs no

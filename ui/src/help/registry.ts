@@ -225,8 +225,10 @@ const TOPICS: Record<string, HelpTopic> = {
     title: 'Import',
     icon: '📥',
     sections: [
-      { body: 'Bulk-create cardholders and credentials from a CSV. Map the columns, preview the rows, then commit.' },
-      { heading: 'Tip', body: 'Download the template to get the exact column headers. Rows that fail validation are reported without blocking the rest.' },
+      { body: 'Create or update cardholders and credentials from a CSV. Nothing is written until you have seen the preview. Download the example file to get the exact column names; other columns are ignored.' },
+      { heading: 'Who a row matches', body: 'The employee number (external_id, or code) first, then the email. Somebody added by hand with only an email gets their number filled in when you choose Update existing. If the email belongs to a person with a different number, the row is an error.' },
+      { heading: 'What it refuses', body: 'It never moves a card from one person to another: the row names who has it, and you move it on the credential’s page if that is right. It never turns a visitor into staff: delete the visitor first. An error stops only the part of the row it is on.' },
+      { heading: 'People not in the file', body: 'The preview lists active people who have an employee number and are not in the file. If it is your full staff list, those may be leavers. The import never suspends anyone it does not see.' },
     ],
   },
   events: {

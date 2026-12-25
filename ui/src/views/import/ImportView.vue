@@ -4,7 +4,7 @@ import { withCardholderPassword } from '@/utils/cardholderPassword'
 import { pb } from '@/utils/pb'
 import { useToast } from '@/composables/useToast'
 import { useConfirm } from '@/composables/useConfirm'
-import { parseCsv, toRecords } from '@/utils/csv'
+import { decodeCsv, parseCsv, toRecords } from '@/utils/csv'
 import type {
   Cardholder,
   Credential,
@@ -28,12 +28,18 @@ const { confirm } = useConfirm()
 const CH_STATUSES = ['active', 'suspended'] as const
 const CRED_TYPES = ['generic', 'wiegand', 'pin', 'mobile'] as const
 const CRED_STATUSES = ['active', 'revoked', 'suspended'] as const
+// policykv.CredentialValuePattern: the value becomes a NATS KV key.
+const CRED_VALUE = /^[-/_=.a-zA-Z0-9]*[-/_=a-zA-Z0-9]$/
 
 // Recognized header names (canonical + a few friendly aliases). Used to flag
 // columns we'll ignore so the operator isn't surprised.
+//
+// One staff file can feed this and the kiosk's importer, which skips columns it does not
+// know as we do. So `code`, the kiosk's name for the employee number, is accepted, and
+// `role` is not an alias for `roles`: there it means worker or foreman.
 const RECOGNIZED = new Set([
-  'name', 'email', 'external_id', 'externalid', 'external id', 'status',
-  'roles', 'role', 'credential_value', 'value', 'card_number', 'card',
+  'name', 'email', 'external_id', 'externalid', 'external id', 'code', 'status',
+  'roles', 'credential_value', 'value', 'card_number', 'card',
   'credential_type', 'type', 'credential_status', 'credential_label', 'label',
 ])
 
@@ -97,6 +103,8 @@ interface Plan {
   cardholderOps: Map<string, CardholderOp>
   credentialOps: CredentialOp[]
   unknownColumns: string[]
+  /** Active staff with an employee number whom no row matched: possible leavers. */
+  notInFile: Cardholder[]
   counts: {
     chCreate: number; chUpdate: number; chSkip: number; chError: number
     credCreate: number; credUpdate: number; credSkip: number; credError: number
@@ -130,6 +138,10 @@ function getAlias(rec: Record<string, string>, names: string[]): string {
   return ''
 }
 
+function label(c: Cardholder | undefined): string {
+  return c?.name || c?.email || c?.external_id || 'someone else'
+}
+
 function normalizeEnum<T extends string>(
   raw: string,
   allowed: readonly T[],
@@ -159,7 +171,7 @@ async function onFile(e: Event) {
   const file = input.files?.[0]
   if (!file) return
   try {
-    csvText.value = await file.text()
+    csvText.value = decodeCsv(await file.arrayBuffer())
     fileName.value = file.name
   } catch (err) {
     toast.error(errMsg(err))
@@ -196,11 +208,12 @@ async function buildPlan() {
 
     // Load reference data once; everything else is computed client-side.
     const [chs, creds, roles] = await Promise.all([
-      pb.collection('cardholders').getFullList<Cardholder>({ fields: 'id,external_id,email' }),
-      pb.collection('credentials').getFullList<Credential>({ fields: 'id,value' }),
+      pb.collection('cardholders').getFullList<Cardholder>({ fields: 'id,external_id,email,name,kind,status', sort: 'name' }),
+      pb.collection('credentials').getFullList<Credential>({ fields: 'id,value,user' }),
       pb.collection('roles').getFullList<Role>({ fields: 'id,code', sort: 'code' }),
     ])
 
+    const chById = new Map(chs.map((c) => [c.id, c]))
     const chByExternalId = new Map<string, Cardholder>()
     const chByEmail = new Map<string, Cardholder>()
     for (const c of chs) {
@@ -220,6 +233,18 @@ async function buildPlan() {
     const credOps: CredentialOp[] = []
     const seenCredValues = new Map<string, number>()
 
+    // A person's rows need not all carry their employee number. Read it off whichever row
+    // pairs it with the email, so those rows are one person rather than two.
+    const EXTERNAL_ID = ['external_id', 'externalid', 'external id', 'code']
+    const numberByEmail = new Map<string, string>()
+    for (const rec of records) {
+      const email = (rec.email ?? '').toLowerCase()
+      const number = getAlias(rec, EXTERNAL_ID)
+      if (email && number && !numberByEmail.has(email)) numberByEmail.set(email, number)
+    }
+    const keyByEmail = new Map<string, string>()
+    const matched = new Set<string>()
+
     records.forEach((rec, idx) => {
       const line = idx + 2 // header is line 1
       const errors: string[] = []
@@ -227,8 +252,9 @@ async function buildPlan() {
 
       const name = (rec.name ?? '').trim()
       const email = (rec.email ?? '').trim()
-      const externalId = getAlias(rec, ['external_id', 'externalid', 'external id'])
-      const rolesCell = getAlias(rec, ['roles', 'role'])
+      const emailKey = email.toLowerCase()
+      const externalId = getAlias(rec, EXTERNAL_ID) || numberByEmail.get(emailKey) || ''
+      const rolesCell = rec.roles ?? ''
       const rolesProvided = rolesCell.trim() !== ''
       const statusRaw = (rec.status ?? '').trim()
       const credValue = getAlias(rec, ['credential_value', 'value', 'card_number', 'card'])
@@ -236,9 +262,20 @@ async function buildPlan() {
       const credStatusRaw = (rec.credential_status ?? '').trim()
       const credLabel = getAlias(rec, ['credential_label', 'label'])
 
-      // Dedup key: external_id, else email, else a synthetic per-row key (those
-      // rows can only ever create — they can't be matched or grouped).
-      const key = externalId || (email ? `email:${email.toLowerCase()}` : `__line${line}`)
+      // Match on employee number, then on email, which is how somebody added by hand gets
+      // their number filled in. An email held by a person with a DIFFERENT number is a
+      // conflict and never a match: updating them would overwrite one person with another.
+      const byNumber = externalId ? chByExternalId.get(externalId) : undefined
+      const byEmail = email ? chByEmail.get(emailKey) : undefined
+      const existing = byNumber ?? (byEmail?.external_id && externalId ? undefined : byEmail)
+      if (existing) matched.add(existing.id)
+
+      // Dedup key: the person already on file, else external_id, else email, else a
+      // synthetic per-row key (those rows can only ever create — they can't be matched or
+      // grouped).
+      const key = existing
+        ? `id:${existing.id}`
+        : externalId || (email ? `email:${emailKey}` : `__line${line}`)
       const firstOccurrence = !chOps.has(key)
 
       if (firstOccurrence) {
@@ -254,14 +291,25 @@ async function buildPlan() {
         }
         const st = normalizeEnum(statusRaw, CH_STATUSES, 'active' as CardholderStatus)
 
-        let existing: Cardholder | undefined
-        if (externalId) existing = chByExternalId.get(externalId)
-        else if (email) existing = chByEmail.get(email.toLowerCase())
-
         let action: Action = existing ? (mode.value === 'skip' ? 'skip' : 'update') : 'create'
         const opErrors: string[] = []
         if (unknownRoles.length) opErrors.push(`unknown role code(s): ${unknownRoles.join(', ')}`)
-        if (st.error) opErrors.push(`status ${st.error}`)
+        if (st.error) opErrors.push(`status ${st.error}${existing ? ', so this person is unchanged' : ''}`)
+        // Email is unique, so the server would refuse these. Say it here, where it can
+        // still be fixed, and name the person it belongs to. A skipped person's email is
+        // not written, so it cannot clash.
+        const writesEmail = email !== '' && action !== 'skip'
+        if (writesEmail && byEmail && byEmail.id !== existing?.id) {
+          const number = byEmail.external_id ? ` (${byEmail.external_id})` : ''
+          opErrors.push(`email already belongs to ${label(byEmail)}${number}`)
+        }
+        const emailTakenBy = writesEmail ? keyByEmail.get(emailKey) : undefined
+        if (emailTakenBy) opErrors.push(`email is also on line ${chOps.get(emailTakenBy)!.firstLine}, for a different person`)
+        // A visitor stays `kind = visitor`, so staff roles and a card with no end date
+        // would be permanent access for somebody the console still treats as a guest.
+        if (existing?.kind === 'visitor') {
+          opErrors.push(`${label(existing)} is a visitor, and an import can't make them staff. Delete the visitor first`)
+        }
         if (action === 'create' && !name && !email) opErrors.push('cardholder needs a name or email')
         if (opErrors.length) action = 'error'
 
@@ -279,8 +327,12 @@ async function buildPlan() {
           if (statusRaw) patch.status = st.value
           if (rolesProvided) patch.roles = roleIds
         }
+        if (writesEmail && !emailTakenBy) keyByEmail.set(emailKey, key)
         chOps.set(key, { key, firstLine: line, action, existingId: existing?.id, createData, patch, error: opErrors[0] })
         opErrors.forEach((e) => errors.push(e))
+        if (action === 'skip' && externalId && !existing?.external_id) {
+          warnings.push('matched by email. Use “Update existing” to save their employee number')
+        }
       } else if (name || email || rolesProvided || statusRaw || externalId) {
         warnings.push(`repeat cardholder — fields here are ignored (set on line ${chOps.get(key)!.firstLine})`)
       }
@@ -296,7 +348,6 @@ async function buildPlan() {
           credAction = 'error'
         } else {
           seenCredValues.set(credValue, line)
-          if (/\s/.test(credValue)) warnings.push('credential value contains spaces (it becomes the KV key)')
           const ty = normalizeEnum(credTypeRaw, CRED_TYPES, 'wiegand' as CredentialType)
           const cs = normalizeEnum(credStatusRaw, CRED_STATUSES, 'active' as CredentialStatus)
           const existingCred = credByValue.get(credValue)
@@ -305,6 +356,14 @@ async function buildPlan() {
           const cErrors: string[] = []
           if (ty.error) cErrors.push(`credential type ${ty.error}`)
           if (cs.error) cErrors.push(`credential status ${cs.error}`)
+          if (!CRED_VALUE.test(credValue)) {
+            cErrors.push('credential value may only contain letters, digits and - / _ = . and may not end with a dot')
+          }
+          // Never move a card between people: the row cannot say whether that was meant,
+          // and its present holder would be locked out without a word.
+          if (existingCred?.user && existingCred.user !== existing?.id) {
+            cErrors.push(`credential belongs to ${label(chById.get(existingCred.user))}, so it was left with them`)
+          }
           if (chOp.action === 'error') cErrors.push('credential has no valid cardholder on this row')
           if (cErrors.length) action = 'error'
           cErrors.forEach((e) => errors.push(e))
@@ -344,6 +403,9 @@ async function buildPlan() {
       cardholderOps: chOps,
       credentialOps: credOps,
       unknownColumns: headers.filter((h) => h && !RECOGNIZED.has(h)),
+      notInFile: chs.filter(
+        (c) => c.external_id && c.status === 'active' && c.kind !== 'visitor' && !matched.has(c.id),
+      ),
       counts: {
         chCreate: chArr.filter((o) => o.action === 'create').length,
         chUpdate: chArr.filter((o) => o.action === 'update').length,
@@ -372,7 +434,7 @@ async function runImport() {
     title: 'Run import',
     message: `Create ${c.chCreate} and update ${c.chUpdate} cardholder(s); create ${c.credCreate} and update ${c.credUpdate} credential(s).`,
     details: c.rowErrors > 0
-      ? `${c.rowErrors} row(s) have errors and will be skipped. ${c.chSkip + c.credSkip} record(s) already exist and will be skipped.`
+      ? `${c.rowErrors} row(s) have errors, and the part marked error will be skipped. ${c.chSkip + c.credSkip} record(s) already exist and will be skipped.`
       : `${c.chSkip + c.credSkip} record(s) already exist and will be skipped.`,
     confirmText: 'Import',
     variant: 'info',
@@ -540,6 +602,7 @@ const ACTION_TONE: Record<string, SoftTone> = {
           <li>List multiple <code class="text-[11px]">roles</code> in one cell, separated by <code class="text-[11px]">;</code>.</li>
           <li>Leave the credential columns blank for a cardholder with no badge yet.</li>
           <li>Cardholders match on <code class="text-[11px]">external_id</code> then email; credentials on their value.</li>
+          <li><code class="text-[11px]">external_id</code> is the employee number. <code class="text-[11px]">code</code> works too, so one file can also feed the kiosk.</li>
         </ul>
         <button type="button" class="btn btn-sm btn-outline w-full" @click="downloadTemplate">
           ⬇ Download example CSV
@@ -573,7 +636,10 @@ const ACTION_TONE: Record<string, SoftTone> = {
         </div>
 
         <div v-if="plan.unknownColumns.length" class="alert alert-warning mt-4 text-sm">
-          <span>⚠ Ignored unrecognized column(s): <code>{{ plan.unknownColumns.join(', ') }}</code></span>
+          <span>
+            ⚠ Ignored unrecognized column(s): <code>{{ plan.unknownColumns.join(', ') }}</code>
+            <template v-if="plan.unknownColumns.includes('role')">. Access roles are read from <code>roles</code>.</template>
+          </span>
         </div>
       </BaseCard>
 
@@ -581,7 +647,8 @@ const ACTION_TONE: Record<string, SoftTone> = {
         <p class="text-xs opacity-60 leading-relaxed">
           This is a dry run — nothing has been written yet. <span class="font-medium">{{ writeTotal }}</span>
           record(s) will be created or updated when you confirm. Rows marked
-          <span class="badge-soft badge-soft-error">error</span> are skipped.
+          <span class="badge-soft badge-soft-error">error</span> are skipped: the cardholder, the
+          credential, or both, as marked.
         </p>
       </RailCard>
 
@@ -678,6 +745,27 @@ const ACTION_TONE: Record<string, SoftTone> = {
         </div>
       </BaseCard>
     </template>
+
+    <!-- Shown again on the result, which is when somebody goes to act on it. It only lists:
+         a partial file must never lock out everyone it leaves out. -->
+    <BaseCard v-if="step !== 'input' && plan?.notInFile.length">
+      <details>
+        <summary class="cursor-pointer font-medium">
+          {{ plan.notInFile.length }} active {{ plan.notInFile.length === 1 ? 'person' : 'people' }} not in this file
+        </summary>
+        <p class="mt-2 text-sm opacity-60">
+          They have an employee number and still have access. If this is your full staff list, check whether they have
+          left, and suspend them if so. The import does not change them.
+        </p>
+        <ul class="mt-3 max-h-72 divide-y divide-base-200 overflow-y-auto rounded-box border border-base-300">
+          <li v-for="c in plan.notInFile" :key="c.id" class="flex items-center gap-3 px-3 py-2 text-sm">
+            <!-- A new tab: leaving the page would throw the preview away. -->
+            <a :href="`/cardholders/${c.id}`" target="_blank" class="link link-hover min-w-0 flex-1 truncate">{{ label(c) }}</a>
+            <code class="shrink-0 text-xs opacity-60">{{ c.external_id }}</code>
+          </li>
+        </ul>
+      </details>
+    </BaseCard>
 
     <div v-if="busy && step === 'preview'" class="fixed inset-0 bg-base-300/40 backdrop-blur-sm z-30 flex items-center justify-center">
       <div class="card bg-base-100 shadow-xl p-6 w-80 text-center space-y-3">

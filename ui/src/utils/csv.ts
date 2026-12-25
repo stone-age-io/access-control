@@ -8,6 +8,19 @@
 // overkill for this — the UI's dependency set is deliberately minimal — so we
 // keep it small and local.
 
+/**
+ * Decode an uploaded CSV. Excel's plain "CSV" format is Windows-1252, not UTF-8, and
+ * reading it as UTF-8 turns every accented letter in a name into "\uFFFD". Bytes that are
+ * not valid UTF-8 are therefore read as Windows-1252, which accepts any byte.
+ */
+export function decodeCsv(bytes: ArrayBuffer): string {
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+  } catch {
+    return new TextDecoder('windows-1252').decode(bytes)
+  }
+}
+
 /** Parse CSV text into rows of raw cell strings. */
 export function parseCsv(text: string): string[][] {
   // Strip a leading BOM so the first header cell isn't "﻿name".
