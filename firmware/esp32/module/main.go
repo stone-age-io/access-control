@@ -1,7 +1,7 @@
 //go:build wasm || tinygo.wasm
 
-// Command wasm exports internal/core to a WebAssembly host: wazero on a PC, WAMR on
-// the ESP32-S3.
+// Command module exports the board's controller to a WebAssembly host: WAMR on
+// the ESP32-S3, and wazero on a PC, which checks this same module.
 //
 // The host and the module share one fixed buffer. The host writes the input
 // into it and calls an export with the lengths. Decide writes its reason back
@@ -19,24 +19,28 @@
 //	file_replace() i32                         make file 1 the log, atomically, and
 //	                                           leave file 1 empty; 0, or -1 on failure
 //
-// Build for the board with spike/wamr/build-tinygo.ps1, which runs:
+// The controller itself is package board. After open, the host calls start,
+// then now before any of set_inputs, message and tick. What must be done comes
+// back through the relay, publish and status imports, during the call.
 //
-//	tinygo build -o core.wasm -target=wasm-unknown -no-debug -gc=precise ./spike/wamr/wasm
+// Build for the board with firmware/esp32/build-module.ps1.
 //
 // Build with standard Go, to check the same source under wazero:
 //
-//	GOOS=wasip1 GOARCH=wasm go build -buildmode=c-shared -o core-go.wasm ./spike/wamr/wasm
+//	GOOS=wasip1 GOARCH=wasm go build -buildmode=c-shared -o core-go.wasm ./firmware/esp32/module
 package main
 
 import (
 	"errors"
 	"runtime"
+	"strconv"
 	"time"
 	"unsafe"
 
+	"github.com/stone-age-io/access-control/internal/board"
 	"github.com/stone-age-io/access-control/internal/core"
+	"github.com/stone-age-io/access-control/internal/logstore"
 	"github.com/stone-age-io/access-control/spike/wamr/events"
-	"github.com/stone-age-io/access-control/spike/wamr/logstore"
 )
 
 // maxKeys is the store's capacity: 32,768 cardholders with one credential each.
@@ -48,8 +52,13 @@ var (
 	model   *core.Model
 	records = &logRecords{}
 	log     *logstore.Store
-	site    *events.Site // door, override and point state for event lines
+	ctl     *board.Board // the controller; nil until start
+	site    *events.Site // for the conformance check's event lines
 )
+
+// syncedKey is the module's own record in the log: when a whole policy was last
+// received, in unix seconds.
+const syncedKey = "_synced"
 
 func main() {}
 
@@ -143,6 +152,7 @@ func open() int32 {
 	m := core.NewModelWith(records)
 	l, _, err := logstore.Open(logFile, maxKeys, func(key string, value []byte, deleted bool) {
 		switch {
+		case key == syncedKey:
 		case !core.InMemory(key): // read from the log when a tap needs it
 		case deleted:
 			m.Remove(key)
@@ -198,6 +208,9 @@ func apply(keyLen, valLen uint32) int32 {
 	case !ok:
 		return applyRefused
 	case core.InMemory(key):
+		if ctl != nil {
+			ctl.Changed()
+		}
 		return logPut(key, val)
 	case records.wrote:
 		return applyWritten
@@ -221,7 +234,13 @@ func remove(keyLen uint32) int32 {
 		return applyRefused
 	case err != nil:
 		return applyFailed
-	case core.InMemory(key) && log.Delete(key) != nil:
+	case !core.InMemory(key):
+		return applyRemoved
+	}
+	if ctl != nil {
+		ctl.Changed()
+	}
+	if log.Delete(key) != nil {
 		return applyFailed
 	}
 	return applyRemoved
@@ -275,6 +294,143 @@ func event(n uint32) uint32 {
 	}
 	return uint32(copy(buf[:], site.Play(string(buf[:n]))))
 }
+
+// --- the controller (package board) ---
+
+//go:wasmimport env relay_arm
+func relayArm(relay, maglock int32) int32
+
+//go:wasmimport env relay_disarm
+func relayDisarm(relay int32)
+
+//go:wasmimport env relay_pulse
+func relayPulse(relay, seconds int32)
+
+//go:wasmimport env relay_hold
+func relayHold(relay, held int32)
+
+//go:wasmimport env publish
+func publish(subject unsafe.Pointer, subjectLen int32, data unsafe.Pointer, dataLen int32)
+
+// status_put with no value deletes the key. It returns 0 if it was not sent.
+//
+//go:wasmimport env status_put
+func statusPut(key unsafe.Pointer, keyLen int32, value unsafe.Pointer, valueLen int32) int32
+
+//go:wasmimport env log
+func hostLog(msg unsafe.Pointer, n int32)
+
+// shell is the board's Shell, through the imports.
+type shell struct{}
+
+func (shell) Arm(relay int, maglock bool) bool { return relayArm(int32(relay), flag(maglock)) != 0 }
+func (shell) Disarm(relay int)                 { relayDisarm(int32(relay)) }
+func (shell) Pulse(relay, seconds int)         { relayPulse(int32(relay), int32(seconds)) }
+func (shell) Hold(relay int, held bool)        { relayHold(int32(relay), flag(held)) }
+
+func (shell) Publish(subject string, data []byte) {
+	publish(unsafe.Pointer(unsafe.StringData(subject)), int32(len(subject)), unsafe.Pointer(unsafe.SliceData(data)), int32(len(data)))
+}
+
+func (shell) DeleteStatus(key string) bool {
+	return statusPut(unsafe.Pointer(unsafe.StringData(key)), int32(len(key)), nil, 0) != 0
+}
+
+func (shell) PutStatus(key string, value []byte) {
+	statusPut(unsafe.Pointer(unsafe.StringData(key)), int32(len(key)), unsafe.Pointer(unsafe.SliceData(value)), int32(len(value)))
+}
+
+func (shell) Log(msg string) { hostLog(unsafe.Pointer(unsafe.StringData(msg)), int32(len(msg))) }
+
+func flag(b bool) int32 {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// start makes the controller, from its code, its location and the subjects'
+// app token, back to back in the buffer. Call it once, after open. It returns 1
+// if the log holds a whole policy, 0 if not, and -1 on a bad call.
+//
+//go:wasmexport start
+func start(codeLen, locationLen, appLen uint32) int32 {
+	if model == nil || uint64(codeLen)+uint64(locationLen)+uint64(appLen) > uint64(len(buf)) {
+		return -1
+	}
+	rest := string(buf[:codeLen+locationLen+appLen])
+	_, synced, _ := log.Get(syncedKey)
+	ctl = board.New(board.Config{
+		Code: rest[:codeLen], Location: rest[codeLen : codeLen+locationLen], App: rest[codeLen+locationLen:],
+	}, model, synced, shell{})
+	return flag(synced)
+}
+
+// now sets the time, in milliseconds: since 1970, or 0 while that is not known,
+// and since the board started.
+//
+//go:wasmexport now
+func now(unixMs, sinceMs int64) {
+	if ctl == nil {
+		return
+	}
+	var unix time.Time
+	if unixMs > 0 {
+		unix = time.UnixMilli(unixMs).UTC()
+	}
+	ctl.Now(unix, time.Duration(sinceMs)*time.Millisecond)
+}
+
+//go:wasmexport set_inputs
+func setInputs(bits uint32) {
+	if ctl != nil {
+		ctl.SetInputs(uint8(bits))
+	}
+}
+
+// message handles the NATS message whose subject and data lie back to back in
+// the buffer.
+//
+//go:wasmexport message
+func message(subjectLen, dataLen uint32) {
+	if ctl == nil || uint64(subjectLen)+uint64(dataLen) > uint64(len(buf)) {
+		return
+	}
+	ctl.Message(string(buf[:subjectLen]), buf[subjectLen:subjectLen+dataLen])
+}
+
+//go:wasmexport tick
+func tick() {
+	if ctl != nil {
+		ctl.Tick()
+	}
+}
+
+// synced says that a whole policy has been received, at unix seconds. The log
+// keeps it, so the board has a policy after a restart too. It returns what
+// apply does.
+//
+//go:wasmexport synced
+func synced(unix int64) int32 {
+	if ctl == nil {
+		return applyRefused
+	}
+	ctl.Synced()
+	return logPut(syncedKey, []byte(strconv.FormatInt(unix, 10)))
+}
+
+//go:wasmexport resend
+func resend() {
+	if ctl != nil {
+		ctl.Resend()
+	}
+}
+
+// gc collects garbage, which stops everything for about a second on the board,
+// so the host picks a quiet moment.
+//
+//go:wasmexport gc
+func gc() { runtime.GC() }
 
 // heapBytes runs a GC and returns the heap still in use, in bytes.
 //

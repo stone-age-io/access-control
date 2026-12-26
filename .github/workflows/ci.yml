@@ -148,11 +148,11 @@ jobs:
           tinygo version
 
       - name: Build core.wasm with TinyGo
-        run: pwsh spike/wamr/build-tinygo.ps1 -GoRoot "$GO126_ROOT" -WasmOpt "$WASM_OPT"
+        run: pwsh firmware/esp32/build-module.ps1 -GoRoot "$GO126_ROOT" -WasmOpt "$WASM_OPT"
 
       - name: Write the fixture with native Go
         run: go run ./spike/wamr/fixture -out spike/wamr/fixture.txt
 
       - name: The TinyGo build agrees with native Go
         working-directory: spike/wamr/run
-        run: go run . -wasm ../core.wasm -fixture ../fixture.txt -max-mb 8
+        run: go run . -fixture ../fixture.txt -max-mb 8

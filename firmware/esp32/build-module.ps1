@@ -1,10 +1,10 @@
-# Builds spike/wamr/core.wasm with TinyGo. Runs on Windows, and on Linux under
+# Builds firmware/esp32/core.wasm with TinyGo. Runs on Windows, and on Linux under
 # pwsh, which is how CI's conformance job runs it.
 #
 # TinyGo 0.41 supports Go up to 1.26, and access-control's go.mod says 1.27.
 # So this copies the packages the module needs into a temp folder whose
-# go.mod says 1.26, and builds there. Delete this script, and use the one-line
-# tinygo command in README.md, once TinyGo supports Go 1.27.
+# go.mod says 1.26, and builds there. Once TinyGo supports Go 1.27, only the
+# tinygo command is needed.
 #
 # Needs, besides TinyGo (winget install tinygo-org.tinygo):
 #   Go 1.26 next to your main Go:
@@ -23,8 +23,8 @@ $out = Join-Path $PSScriptRoot "core.wasm"
 
 # Every package the module imports from this repo. A new import that is not
 # here fails the build, which is the cue to add it.
-$packages = "internal/core", "internal/core/osdp", "internal/core/osdp/wire", "internal/policy", "internal/policykv", "internal/statuskv",
-    "spike/wamr/events", "spike/wamr/logstore", "spike/wamr/wasm"
+$packages = "internal/board", "internal/core", "internal/logstore", "internal/policy", "internal/policykv", "internal/statuskv",
+    "internal/subjects", "spike/wamr/events", "firmware/esp32/module"
 
 Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
 foreach ($dir in $packages) {
@@ -44,7 +44,7 @@ try {
     # 4 MB from the start: room for the second index a compaction builds.
     # Growing later would need the old and new memory at once, and the board's
     # PSRAM has no room for both.
-    tinygo build -o $out -target=wasm-unknown -no-debug -gc=precise "-ldflags=-extldflags=--initial-memory=4194304" ./spike/wamr/wasm
+    tinygo build -o $out -target=wasm-unknown -no-debug -gc=precise "-ldflags=-extldflags=--initial-memory=4194304" ./firmware/esp32/module
     if ($LASTEXITCODE -ne 0) { throw "tinygo build failed" }
 } finally {
     Pop-Location

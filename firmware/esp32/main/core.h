@@ -1,0 +1,43 @@
+// The controller itself: Go (internal/board), as WebAssembly, run by WAMR. Its
+// exports, one function each; module/main.go says what they do.
+//
+// Call it from one thread only, a pthread. What the controller wants done comes
+// back during a call: relays through io.h, files through store.h, and the rest
+// through outbox.h.
+//
+// If the module fails, nothing can be decided any more: every relay is locked
+// and the board restarts. No call returns after that.
+#pragma once
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+// core_open starts the module, which reads the log. It returns how many keys
+// the log holds, or -1 if it cannot be read.
+int core_open(void);
+
+// core_start gives the controller its identity. True if the log holds a whole
+// policy.
+bool core_start(const char *code, const char *location, const char *app);
+
+void core_now(int64_t unix_ms, int64_t since_ms);
+void core_set_inputs(uint8_t inputs);
+void core_message(const char *subject, size_t subject_len, const char *data, size_t data_len);
+void core_tick(void);
+void core_resend(void);
+
+// core_put and core_remove change one policy record. False if it was refused, or
+// the store failed; the log says which.
+bool core_put(const char *key, size_t key_len, const char *value, size_t value_len);
+bool core_remove(const char *key, size_t key_len);
+bool core_synced(int64_t unix);
+
+void core_gc(void);
+
+// core_fail locks every relay and restarts the board. It does not return.
+void core_fail(const char *what, const char *why);
+
+// core_compact starts a compaction if one is worth it, and then moves it on by
+// a few records a call. True while there is more to do.
+bool core_compact(void);

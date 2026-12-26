@@ -1,6 +1,6 @@
-idf_component_register(SRCS "main.c" "../../../f8/main/screen.c"
-                       INCLUDE_DIRS "../../../f8/main"
-                       EMBED_FILES "../../core.wasm" "../../fixture.txt")
+idf_component_register(SRCS "main.c" "../../../../firmware/esp32/main/screen.c"
+                       INCLUDE_DIRS "../../../../firmware/esp32/main"
+                       EMBED_FILES "../../../../firmware/esp32/core.wasm" "../../fixture.txt")
 
 # idf.py -DSPIKE_KEEP=1 build: boot from the store a full run left in flash,
 # instead of formatting it. -DSPIKE_KEEP=0 goes back to the full run.

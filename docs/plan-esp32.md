@@ -67,6 +67,10 @@ The spike's ESP-IDF app builds (3.7 MB image) but has **not run on a board**.
 
 ## Decisions taken up front
 
+- **WiFi or the cable, one at a time.** A board given a WiFi network uses it
+  and leaves the wired port off. Falling back from one to the other was not
+  built: it is more states to test, and an installer knows which one a site has.
+  The cable is the one to recommend, since WiFi can be jammed.
 - **One core, in Go.** Native on Linux, TinyGo to WASM in WAMR on the ESP32.
   No logic is written twice. The ESP-IDF code is a shell: it owns I/O and owns
   no rules.
@@ -122,15 +126,22 @@ The spike's ESP-IDF app builds (3.7 MB image) but has **not run on a board**.
   On the board, the shell calls `Step` when UART bytes arrive and when the
   timer set to `Wake` fires.
 - **The F8 is the reference board.** Removable 16 A relays and a 12/24 V supply.
+- **No time, no entry.** At boot the time comes from the DS3231, unless its
+  lost-time flag (OSF) says that it stopped, as with a missing or dead battery.
+  Then, until SNTP gives the time, every tap is denied and maglocks stay
+  locked: a schedule or a card's dates cannot be judged. SNTP sets the clock
+  and clears the flag. Check whether the B8 has the same chip.
+- **Parity leaves out the status page and Prometheus.** The board has service
+  discovery and the health endpoint. Its screen does the status page's job, and
+  it needs no web server.
+- **The firmware lives here**, in [`firmware/esp32`](../firmware/esp32), so
+  the core and the shell change in one commit.
 
 ## Decisions still open
 
 | Decision | Needed before | Options |
 |---|---|---|
-| **The clock at boot with no network.** The cache age limit and every schedule need wall time. The F8 has a DS3231 clock with a battery socket, so with a good battery it keeps time without power. | Phase 4 | What to do when the clock cannot be trusted. The DS3231 sets a flag (OSF) when its oscillator has stopped, as with a missing or dead battery. Proposed: flag set and no SNTP yet means maglocks locked, every tap denied; SNTP sets the clock and clears the flag. Check whether the B8 has the same chip. |
-| **What parity includes.** Some Linux features have no direct board version. | Phase 4 | The status page, Prometheus metrics, service discovery and the health endpoint: keep, shrink, or drop each. |
 | **How `core.wasm` is updated.** | Phase 5 | Inside the firmware image; or as its own file, updated without new firmware. |
-| **Where the firmware lives.** | Phase 4 | In this repo (for example `firmware/esp32/`), so core and shell version together; or its own repo. |
 
 ## Phase 1 — the board run
 
@@ -233,11 +244,11 @@ different reason for any tap. Extend the fixture to door, command and timer
 events as Phase 2 makes them events.
 
 TinyGo 0.41.1 supports Go up to 1.26 and `go.mod` says 1.27, so the job builds
-from a temporary copy with a 1.26 `go.mod`, as the spike's `build-tinygo.ps1`
+from a temporary copy with a 1.26 `go.mod`, as `firmware/esp32/build-module.ps1`
 does. Drop that step once TinyGo supports 1.27.
 
 Done: the `wasm-conformance` job in `ci.yml` installs TinyGo and wasm-opt
-(pinned), runs `build-tinygo.ps1` under pwsh, writes the fixture with native Go,
+(pinned), runs `build-module.ps1` under pwsh, writes the fixture with native Go,
 and plays it through the TinyGo build in wazero, memory capped at 8 MB. Besides
 the taps, the fixture holds a script of events that `spike/wamr/events` plays
 against the core the same way in both builds: grants, forced and held-open
@@ -248,6 +259,27 @@ reboot too. The reconcilers' steps are not in the script yet; they are plain
 comparisons with no arithmetic or time in them.
 
 ## Phase 4 — the board shell
+
+It is built in slices, each run on the board before the next:
+
+1. **The board comes up** (built): relays and inputs, clock, screen, network.
+   The relays and the clock passed on the F8. The network chip starts, but no
+   cable was in.
+2. **The controller** (built): the core and its store, arming, taps, commands,
+   inputs, alarms, events and status, in one Go package (`internal/board`)
+   that runs in the module. The firmware does what it asks. A script of 92
+   calls (`internal/board/scenario.txt`) has the same effects in native Go, in
+   the module on a PC, and on the F8. Nothing goes out yet: with no network,
+   the test gives it messages over USB.
+   With it, **WiFi and setup** (built): `setup.py` writes the identity and the
+   WiFi network to NVS over USB. On the F8, WiFi, DHCP and SNTP work: the time
+   comes within 5 s of the address, a board that starts without the time gets
+   it, and a dropped connection is back in about 9 s. The wired port is still
+   to be checked with a cable.
+3. **NATS**: connect, heartbeat, health, and what the controller sends and
+   receives.
+4. **The policy watch**, with the age limit on a policy kept in flash.
+5. **OSDP readers**, then the screen's blanking.
 
 The ESP-IDF app around the core. Each piece turns hardware or network into
 events, or effects into hardware or network:
@@ -265,19 +297,19 @@ events, or effects into hardware or network:
 - **The collector, when it is quiet.** A collection stops the module for about
   1 s, and comes by itself every several hundred taps, when memory fills. So the
   main loop waits up to 5 s for its next event. If none comes, and it has
-  handled 100 or more since the last collection, it runs one (a `gc` export, to
-  add). The count keeps it from running after every tap. A rush with no quiet
+  handled 100 or more since the last collection, it runs one (built). The count keeps it from running after every tap. A rush with no quiet
   gap still collects when it must, as now. Both numbers are guesses to tune in
   Phase 6. No schedule, and nothing that knows about doors.
-- **The clock:** read the DS3231 at boot, set it from SNTP (see the open
-  decision above).
+- **The clock:** read the DS3231 at boot, set it from SNTP (see
+  "No time, no entry" above).
 - **The screen:** a 128x64 SSD1306, for the installer standing at the panel.
   Proposed: the controller code, IP address, NATS up or down, whether policy is
   synced, cached or still loading, the time and whether it can be trusted, and
   any fault. It shows no credential value and no cardholder name: anyone who
   opens the panel can read it. It blanks when idle, since an OLED burns in. A
   missing or failed screen must never hold up a door.
-- **A trap:** deny, idle the locks, restart the module, log it.
+- **A trap:** lock every door, log it, and restart the board (built). Restarting
+  all of it leaves nothing half done.
 - **A model profile** for the F8 (and B8) in [hardware.md](hardware.md).
 
 The F8's wiring, from KinCony's

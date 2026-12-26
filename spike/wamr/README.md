@@ -37,6 +37,11 @@ PC, and leaves the board's C as plain file calls.
 | `events_reset()` | Start the event lines over: every door, override and point fresh |
 | `heap_bytes()`, `log_dead()` | For measuring |
 
+The module now also holds the board's controller, whose imports (relays,
+`publish`, `status_put`, `log`) are described in
+[`firmware/esp32/module`](../../firmware/esp32/module/main.go). The app here does
+not give them, and does not start the controller.
+
 The host keeps two files: 0 is the log, 1 is where a compaction writes the new
 log.
 
@@ -53,8 +58,8 @@ log.
 | Path | What | Module |
 |---|---|---|
 | `../../internal/core/` | The pure core: `Model.Apply`, `Remove` and `Decide`, with tests | access-control |
-| `logstore/` | The append-only log and its index, with tests | access-control |
-| `wasm/` | The exports and imports; the log is the core's `Records` | access-control |
+| `../../internal/logstore/` | The append-only log and its index, with tests | access-control |
+| `../../firmware/esp32/module/` | The exports and imports; the log is the core's `Records`. This is the module the board ships | access-control |
 | `events/` | Plays an event line (tap, door contact, timer, command, aux point, OSDP bytes) against the core | access-control |
 | `fixture/` | Writes `fixture.txt`: the policy as `put` lines, then `check` and `event` lines | access-control |
 | `run/` | Runs the fixture through a `.wasm` in wazero, on a PC | its own (keeps wazero out of `go.mod`) |
@@ -62,7 +67,9 @@ log.
 
 Every `check` and `event` line carries the result native Go gave. So a pass
 means the WASM build and native Go agree on every tap, and on a script of door,
-command and aux events: a conformance test. CI runs it on every push (the
+command command and aux events: a conformance test. The run also plays
+[`internal/board/scenario.txt`](../../internal/board/scenario.txt), which
+covers the board's whole controller. CI runs it on every push (the
 `wasm-conformance` job in `.github/workflows/ci.yml`), so the core cannot drift
 between the two compilers. The board app (`esp/`) plays all three kinds, so
 the first flash checks doors, commands and aux points on the chip too.
@@ -158,7 +165,7 @@ From the repo root, in PowerShell.
    default; `-n` changes it):
 
 ```powershell
-go test ./spike/wamr/...
+go test ./internal/core/... ./internal/board ./internal/logstore ./spike/wamr/...
 ```
 
 ```powershell
@@ -168,18 +175,18 @@ go run ./spike/wamr/fixture -out spike/wamr/fixture.txt
 2. Build the module with TinyGo:
 
 ```powershell
-.\spike\wamr\build-tinygo.ps1
+.\firmware\esp32\build-module.ps1
 ```
 
 TinyGo 0.41.1 supports Go up to 1.26 and this repo's `go.mod` says 1.27, so
 the script builds from a temp copy whose `go.mod` says 1.26. Its header says
 what it needs (TinyGo, Go 1.26.12, Binaryen's `wasm-opt`). `wasm-unknown`
-imports only the five file calls, so WAMR needs no libc and no WASI.
+imports only what the host gives it, so WAMR needs no libc and no WASI.
 
 3. Check the module on the PC, with memory capped like the board's PSRAM:
 
 ```powershell
-cd spike/wamr/run; go run . -wasm ../core.wasm -fixture ../fixture.txt -max-mb 8; cd ../../..
+cd spike/wamr/run; go run . -fixture ../fixture.txt -max-mb 8; cd ../../..
 ```
 
 4. Build, flash and watch the board (change the port):
@@ -241,7 +248,7 @@ Standard Go builds the same exports for WASI. Its module is 4.5 MB and asks for
 8 MB of memory before it does anything, so it is for checking on a PC only:
 
 ```powershell
-$env:GOOS="wasip1"; $env:GOARCH="wasm"; go build -buildmode=c-shared -o spike/wamr/core-go.wasm ./spike/wamr/wasm; Remove-Item Env:GOOS, Env:GOARCH
+$env:GOOS="wasip1"; $env:GOARCH="wasm"; go build -buildmode=c-shared -o spike/wamr/core-go.wasm ./firmware/esp32/module; Remove-Item Env:GOOS, Env:GOARCH
 ```
 
 ```powershell

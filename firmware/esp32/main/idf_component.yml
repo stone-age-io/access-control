@@ -1,0 +1,5 @@
+dependencies:
+  idf: ">=6.0"
+  espressif/w5500: "2.0.1"
+  espressif/wasm-micro-runtime: "^2.4.0"
+  joltwallet/littlefs: "^1.23.4"

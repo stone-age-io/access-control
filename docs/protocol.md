@@ -866,11 +866,14 @@ The controller, not `Decide`, resolves the effective posture fed to step 2: a
 runtime command override, else scheduled posture (`autoPosture` while
 `autoSchedule` is open), else the standing `posture`.
 
+The ESP32 board denies every tap with `deny_no_time`, before step 1, until it
+knows the time: a schedule or a credential's dates cannot be judged without it.
+
 | Concept | Values |
 | :--- | :--- |
 | Posture | `secure` · `free_access` · `unlocked` · `lockdown` · `disabled` |
 | Status (user/cred) | `active` (anything else denies: `suspended`, `revoked`) |
-| Reason codes | `allow_grant` · `allow_posture_unlocked` · `allow_posture_free_access` · `allow_command_grant` · `deny_unknown_credential` · `deny_revoked` · `deny_not_yet_valid` · `deny_expired` · `deny_no_access` · `deny_schedule_closed` · `deny_lockdown` · `deny_point_disabled` · `deny_unknown_point` |
+| Reason codes | `allow_grant` · `allow_posture_unlocked` · `allow_posture_free_access` · `allow_command_grant` · `deny_unknown_credential` · `deny_revoked` · `deny_not_yet_valid` · `deny_expired` · `deny_no_access` · `deny_schedule_closed` · `deny_lockdown` · `deny_point_disabled` · `deny_unknown_point` · `deny_no_time` (ESP32 board only) |
 
 > [!WARNING]
 > **Reason codes are a public contract**

@@ -96,11 +96,12 @@ plugin-vue hashes a component's raw source, CRs included, into its scope id, and
 out with mixed endings, which git classes as binary and so never normalizes on commit. If an existing checkout
 predates that rule, re-check out `ui/` and `internal/webui/public` before building.
 
-A second CI job, **wasm-conformance**, builds `internal/core` with TinyGo (`spike/wamr/build-tinygo.ps1`, under
-pwsh) and fails if the WASM build and native Go give a different result for any line of the fixture
-(`spike/wamr/fixture`: taps, then door, command and aux events through `spike/wamr/events`). A new repo import
-in the core must be added to the build script's package list, or the job fails. Run it locally per
-`spike/wamr/README.md`.
+A second CI job, **wasm-conformance**, builds the ESP32 board's module (`internal/core` and `internal/board`) with
+TinyGo (`firmware/esp32/build-module.ps1`, under pwsh). It fails if the WASM build and native Go differ on any line of
+the fixture (`spike/wamr/fixture`: taps, then door, command and aux events through `spike/wamr/events`) or any call of
+`internal/board/scenario.txt` (the board's whole controller; `go test ./internal/board -update` writes its effects
+again, so read the diff). Code the board builds may not import nats.go, and a new repo import in it must be added to
+the build script's package list, or the job fails. Run it locally per `spike/wamr/README.md`.
 
 ## Release
 

@@ -11,7 +11,9 @@
 //  6. a compaction, which drops them; then every check;
 //  7. a power cut mid-write (a few bytes of a record land, the rest do not),
 //     then a reboot: a new instance reads the log back and cuts the torn tail;
-//  8. every check again, against the rebuilt index.
+//  8. every check again, against the rebuilt index;
+//  9. the board's scenario (internal/board/scenario.txt) from an empty log, so
+//     the whole controller, and not only the core, gives native Go's effects.
 //
 // The two files (the log, and the one a compaction writes) are byte slices
 // here; on the board they are files in flash.
@@ -26,6 +28,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -42,9 +45,10 @@ var (
 )
 
 func main() {
-	wasmPath := flag.String("wasm", "../core.wasm", "the core module")
+	wasmPath := flag.String("wasm", "../../../firmware/esp32/core.wasm", "the core module")
 	fixturePath := flag.String("fixture", "../fixture.txt", "the fixture file")
 	maxMB := flag.Int("max-mb", 0, "cap linear memory at this many MB, like the board's PSRAM (0 = no cap)")
+	scenarioPath := flag.String("scenario", "../../../internal/board/scenario.txt", "the board's scenario")
 	flag.Parse()
 
 	wasm, err := os.ReadFile(*wasmPath)
@@ -90,6 +94,11 @@ func main() {
 	m = boot(rt, code, "reboot")
 	ok = m.checks() && ok
 	m.report()
+
+	m.mod.Close(ctx)
+
+	files = [2][]byte{}
+	ok = boot(rt, code, "scenario").scenario(*scenarioPath) && ok
 
 	if !ok {
 		fmt.Println("FAIL")
@@ -140,8 +149,127 @@ func hostFile(rt wazero.Runtime) error {
 		files[0], files[1] = files[1], nil // as a rename over the log does
 		return 0
 	}).Export("file_replace").
+		NewFunctionBuilder().WithFunc(func(relay, maglock int32) int32 {
+		effect("arm %d %s", relay, [2]string{"strike", "maglock"}[maglock])
+		return 1
+	}).Export("relay_arm").
+		NewFunctionBuilder().WithFunc(func(relay int32) { effect("disarm %d", relay) }).Export("relay_disarm").
+		NewFunctionBuilder().WithFunc(func(relay, seconds int32) { effect("pulse %d %d", relay, seconds) }).Export("relay_pulse").
+		NewFunctionBuilder().WithFunc(func(relay, held int32) {
+		effect("hold %d %s", relay, [2]string{"off", "on"}[held])
+	}).Export("relay_hold").
+		NewFunctionBuilder().WithFunc(func(_ context.Context, m api.Module, s, sn, d, dn uint32) {
+		effect("publish %s %s", text(m, s, sn), text(m, d, dn))
+	}).Export("publish").
+		NewFunctionBuilder().WithFunc(func(_ context.Context, m api.Module, k, kn, v, vn uint32) int32 {
+		effect("%s", strings.TrimSpace("status "+text(m, k, kn)+" "+text(m, v, vn)))
+		if offline {
+			return 0
+		}
+		return 1
+	}).Export("status_put").
+		NewFunctionBuilder().WithFunc(func(_ context.Context, m api.Module, s, n uint32) {
+		effect("log %s", text(m, s, n))
+	}).Export("log").
 		Instantiate(ctx)
 	return err
+}
+
+// effects is what the controller asked for since a call began, as the
+// scenario writes it. offline makes a status write fail.
+var (
+	effects []string
+	offline bool
+)
+
+func effect(format string, args ...any) {
+	effects = append(effects, "= "+fmt.Sprintf(format, args...))
+}
+
+func text(m api.Module, ptr, n uint32) string {
+	b, ok := m.Memory().Read(ptr, n)
+	if !ok {
+		log.Fatal("the module passed a bad pointer")
+	}
+	return string(b)
+}
+
+// scenario plays every call in the file, and compares each one's effects.
+func (m *module) scenario(path string) bool {
+	file, err := os.ReadFile(path)
+	if err != nil {
+		log.Fatal(err)
+	}
+	var calls, mismatched int
+	var call string
+	var want []string
+	flush := func() {
+		if call == "" {
+			return
+		}
+		effects = nil
+		m.play(call)
+		slices.Sort(effects)
+		calls++
+		if !slices.Equal(effects, want) {
+			mismatched++
+			log.Printf("MISMATCH scenario %q:\n got %q\nwant %q", call, effects, want)
+		}
+		want = nil
+	}
+	for _, line := range strings.Split(strings.ReplaceAll(string(file), "\r\n", "\n"), "\n") {
+		if next, ok := strings.CutPrefix(line, "> "); ok {
+			flush()
+			call = next
+		} else if strings.HasPrefix(line, "= ") {
+			want = append(want, line)
+		}
+	}
+	flush()
+	fmt.Printf("scenario: %d calls (%d mismatched)\n", calls, mismatched)
+	return mismatched == 0 && calls > 0
+}
+
+// play makes one of the scenario's calls (see internal/board/scenario.txt).
+func (m *module) play(line string) {
+	call, rest, _ := strings.Cut(line, " ")
+	a, b, _ := strings.Cut(rest, " ")
+	switch call {
+	case "start":
+		m.write(a, b)
+		m.call("start", uint64(len(a)), uint64(len(b)), 0)
+	case "now":
+		unix, _ := strconv.ParseInt(a, 10, 64) // "-" is 0: not known
+		since, _ := strconv.ParseInt(b, 10, 64)
+		m.call("now", uint64(unix*1000), uint64(since*1000))
+	case "inputs":
+		var bits uint64
+		for _, c := range strings.Trim(a, "-") {
+			bits |= 1 << (c - '1')
+		}
+		m.call("set_inputs", bits)
+	case "put":
+		m.write(a, b)
+		if r := int32(m.call("apply", uint64(len(a)), uint64(len(b)))); r < 0 {
+			effect("apply failed: %d", r)
+		}
+	case "del":
+		m.write(a, "")
+		if r := int32(m.call("remove", uint64(len(a)))); r < 0 {
+			effect("remove failed: %d", r)
+		}
+	case "synced":
+		m.call("synced", 1)
+	case "msg":
+		m.write(a, b)
+		m.call("message", uint64(len(a)), uint64(len(b)))
+	case "offline", "online":
+		offline = call == "offline"
+	case "tick", "resend":
+		m.call(call)
+	default:
+		log.Fatalf("unknown call %q", line)
+	}
 }
 
 // module is one running instance of the core.
