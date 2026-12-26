@@ -30,6 +30,12 @@ static const uint8_t font[][5] = {
     {0x03, 0x04, 0x78, 0x04, 0x03}, {0x61, 0x59, 0x49, 0x4D, 0x43},
 };
 
+// The Stone Age mark, 16x16, beside the first two lines.
+static const uint8_t logo[2][16] = {
+    {0xE0, 0xF8, 0x1C, 0x0E, 0x06, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x06, 0x0E, 0x1C, 0xF8, 0xE0},
+    {0x07, 0x1F, 0x3F, 0x7F, 0x7E, 0xFE, 0xF8, 0xFF, 0xFF, 0xFF, 0xFF, 0x7E, 0x7E, 0x3C, 0x1F, 0x07},
+};
+
 esp_err_t screen_init(i2c_master_bus_handle_t bus)
 {
     static const uint8_t init[] = {
@@ -72,12 +78,17 @@ esp_err_t screen_line(int row, const char *s)
 {
     uint8_t at[] = {0x00, (uint8_t)(0xB0 | row), 0x00, 0x10};
     uint8_t data[1 + 128] = {0x40};
-    for (int i = 0; i < 21 && s[i]; i++) {
+    int left = 0;
+    if (row < 2) {
+        memcpy(&data[1], logo[row], sizeof(logo[row]));
+        left = 20;
+    }
+    for (int i = 0; left + i * 6 + 5 <= 128 && s[i]; i++) {
         char ch = s[i] >= 'a' && s[i] <= 'z' ? s[i] - 32 : s[i];
         if (ch < ' ' || ch > 'Z') {
             ch = '?';
         }
-        memcpy(&data[1 + i * 6], font[ch - ' '], 5);
+        memcpy(&data[1 + left + i * 6], font[ch - ' '], 5);
     }
     esp_err_t err = i2c_master_transmit(screen, at, sizeof(at), TIMEOUT_MS);
     return err == ESP_OK ? i2c_master_transmit(screen, data, sizeof(data), TIMEOUT_MS) : err;

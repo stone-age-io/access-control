@@ -91,9 +91,11 @@ or the Thing has another code. The board asks again every 30 s, and
 | `POLICY OK` | current |
 | `POLICY OK, OFFLINE` | from flash, at most 72 hours old |
 | `NO POLICY YET` | none, or too old: every tap is denied |
-| `WAITING FOR THE TIME` | every tap is denied until the network brings it |
+| `WAITING FOR TIME` | every tap is denied until the network brings it |
 
-The screen goes dark after 10 minutes. Press the Download button to light it.
+After 10 minutes the screen is lit for only 10 seconds of each minute, since an
+OLED wears out where it is lit. The Download button gives another 10 minutes. The
+screen does not show the relays: they have their own LEDs.
 
 Card readers are OSDP, on the RS485 port, at 9600 baud and without Secure
 Channel. Give each its own address, and set it on its portal in the console. The

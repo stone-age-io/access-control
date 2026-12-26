@@ -176,7 +176,7 @@ static void on_time(void)
     readers = core_readers(&online);
     readers_online = online;
     state = code[0] == 0       ? "NOT SET UP"
-            : !clock_trusted() ? "WAITING FOR THE TIME"
+            : !clock_trusted() ? "WAITING FOR TIME"
             : !core_ready()    ? "NO POLICY YET"
             : current          ? "POLICY OK"
                                : "POLICY OK, OFFLINE";

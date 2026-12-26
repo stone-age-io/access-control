@@ -26,42 +26,38 @@ static const char *TAG = "main";
 #define PIN_SCL 18
 #define PIN_BUTTON 0 // the one marked Download; it only means that during a reset
 
-// The screen goes dark after a while, or its picture burns in. The button
-// lights it again.
+// An OLED wears where it is lit, so after a while the screen is lit for only 10
+// seconds of each minute. Nobody needs the button, which is hard to reach.
 #define LIT_S (10 * 60)
 
 // show draws the status page. It returns at the first line that fails.
 static void show(void)
 {
     char l[8][64] = {0};
-    snprintf(l[0], sizeof(l[0]), "STONE ACCESS %s", control_code());
+    snprintf(l[0], sizeof(l[0]), "%s", control_code());
     snprintf(l[1], sizeof(l[1]), "%s", control_state());
 
-    net_state(l[2], sizeof(l[2]));
+    net_state(l[3], sizeof(l[3]));
+    snprintf(l[4], sizeof(l[4]), "%s", nats_state());
     if (clock_trusted()) {
         time_t now = time(NULL);
         struct tm t;
         gmtime_r(&now, &t);
-        strftime(l[3], sizeof(l[3]), "%Y-%m-%d %H:%M UTC", &t);
+        strftime(l[5], sizeof(l[5]), "%Y-%m-%d %H:%M UTC", &t);
     } else {
-        snprintf(l[3], sizeof(l[3]), "TIME NOT KNOWN");
+        snprintf(l[5], sizeof(l[5]), "TIME NOT KNOWN");
     }
-    snprintf(l[4], sizeof(l[4]), "%s", nats_state());
     uint8_t in, out;
     if (io_read(&in, &out)) {
-        char i_on[9] = "--------", o_on[9] = "--------";
+        char on[9] = "--------";
         for (int i = 0; i < 8; i++) {
             if (in & 1 << i) {
-                i_on[i] = '1' + i;
-            }
-            if (out & 1 << i) {
-                o_on[i] = '1' + i;
+                on[i] = '1' + i;
             }
         }
-        snprintf(l[5], sizeof(l[5]), "INPUTS  %s", i_on);
-        snprintf(l[6], sizeof(l[6]), "RELAYS  %s", o_on);
+        snprintf(l[6], sizeof(l[6]), "INPUTS  %s", on);
     } else {
-        snprintf(l[5], sizeof(l[5]), "RELAY CHIP FAULT");
+        snprintf(l[6], sizeof(l[6]), "RELAY CHIP FAULT");
     }
     int online, readers = control_readers(&online);
     if (readers > 0) {
@@ -112,18 +108,21 @@ void app_main(void)
     }
     gpio_config_t button = {.pin_bit_mask = 1ULL << PIN_BUTTON, .mode = GPIO_MODE_INPUT, .pull_up_en = GPIO_PULLUP_ENABLE};
     ESP_ERROR_CHECK(gpio_config(&button));
-    int lit = LIT_S * 10;
-    for (int n = 0;; n++) {
+    bool on = true;
+    int left = LIT_S * 10;
+    for (unsigned n = 0;; n++) { // ten a second
         if (gpio_get_level(PIN_BUTTON) == 0) {
-            if (lit == 0) {
-                screen_on(true);
-            }
-            lit = LIT_S * 10;
-        } else if (lit > 0 && --lit == 0) {
-            screen_on(false);
+            left = LIT_S * 10;
+        } else if (left > 0) {
+            left--;
         }
-        if (lit > 0 && n % 10 == 0) {
+        bool want = left > 0 || n % 600 < 100;
+        if (want && (!on || n % 10 == 0)) {
             show();
+        }
+        if (want != on) {
+            screen_on(want);
+            on = want;
         }
         vTaskDelay(pdMS_TO_TICKS(100));
     }

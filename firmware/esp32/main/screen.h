@@ -1,4 +1,5 @@
-// The F8's screen: an SSD1306, 128x64, as eight lines of 21 characters.
+// The F8's screen: an SSD1306, 128x64, as eight lines of 21 characters. The logo is
+// beside the first two, which have room for 18.
 #pragma once
 
 #include <stdbool.h>

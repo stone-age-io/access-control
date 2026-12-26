@@ -338,8 +338,9 @@ It is built in slices, each run on the board before the next:
    serial port of the chip gave 24 cards of 24, each decided in about 45 ms, and
    came back after a silence. **A real reader is still to be tried**, and with it
    the RS485 transceiver, which must switch direction by itself.
-   With it, **the screen's blanking** (built): dark after 10 minutes, and the
-   Download button lights it. Nobody has looked at that yet.
+   With it, **the screen's blanking** (built): after 10 minutes it is lit for
+   only 10 seconds of each minute, since the button is hard to reach. Nobody has
+   looked at that yet.
 
 The ESP-IDF app around the core. Each piece turns hardware or network into
 events, or effects into hardware or network:
@@ -366,7 +367,8 @@ events, or effects into hardware or network:
   Proposed: the controller code, IP address, NATS up or down, whether policy is
   synced, cached or still loading, the time and whether it can be trusted, and
   any fault. It shows no credential value and no cardholder name: anyone who
-  opens the panel can read it. It goes dark after 10 minutes, since an OLED burns in. A
+  opens the panel can read it. After 10 minutes it is
+  lit for only 10 seconds of each minute, since an OLED burns in. A
   missing or failed screen must never hold up a door.
 - **A trap:** lock every door, log it, and restart the board (built). Restarting
   all of it leaves nothing half done.
