@@ -3,7 +3,7 @@
 //
 // Call it from one thread only, a pthread. What the controller wants done comes
 // back during a call: relays through io.h, files through store.h, and the rest
-// through outbox.h.
+// through nats.h.
 //
 // If the module fails, nothing can be decided any more: every relay is locked
 // and the board restarts. No call returns after that.
@@ -17,9 +17,8 @@
 // the log holds, or -1 if it cannot be read.
 int core_open(void);
 
-// core_start gives the controller its identity. True if the log holds a whole
-// policy.
-bool core_start(const char *code, const char *location, const char *app);
+// core_start gives the controller its identity, and subscribes.
+void core_start(const char *code, const char *location, const char *app);
 
 void core_now(int64_t unix_ms, int64_t since_ms);
 void core_set_inputs(uint8_t inputs);
@@ -31,7 +30,17 @@ void core_resend(void);
 // the store failed; the log says which.
 bool core_put(const char *key, size_t key_len, const char *value, size_t value_len);
 bool core_remove(const char *key, size_t key_len);
+
+// core_synced says that the policy is whole and current now; 0 is a time not known.
 bool core_synced(int64_t unix);
+
+// core_ready is whether taps can be decided: there is a policy, and the time.
+bool core_ready(void);
+
+void core_heartbeat(void);
+
+// core_health answers a health request, through nats_health_reply.
+void core_health(bool connected, uint32_t reconnects, const char *url, const char *version);
 
 void core_gc(void);
 

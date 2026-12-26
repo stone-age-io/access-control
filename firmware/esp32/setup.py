@@ -1,4 +1,4 @@
-"""Tell a board who it is and which network to use, over USB.
+"""Tell a board who it is, and which network and NATS server to use, over USB.
 
     python setup.py COM5
 
@@ -17,7 +17,7 @@ OFFSET, SIZE = "0x9000", "0x6000"
 
 
 def write(port, settings):
-    # The password is in a file for a moment: in a folder only this user can
+    # The secrets are in a file for a moment: in a folder only this user can
     # read, and deleted at the end.
     with tempfile.TemporaryDirectory() as d:
         rows, image = pathlib.Path(d, "settings.csv"), pathlib.Path(d, "settings.bin")
@@ -51,6 +51,10 @@ def main():
     }
     if settings["ssid"]:
         settings["wifi_pass"] = ask("WiFi password (not shown)", 63, 8, getpass.getpass)
+    settings["nats"] = ask("NATS server, host or host:port", 128, 1)
+    creds = ask("NATS .creds file (empty: none)", 260)
+    if creds:
+        settings["creds"] = pathlib.Path(creds.strip('"')).read_text(encoding="utf-8")
     write(sys.argv[1], settings)
     print("Done. The board has restarted with these settings.")
 

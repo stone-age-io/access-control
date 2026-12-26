@@ -15,6 +15,7 @@
 #include "freertos/task.h"
 #include "io.h"
 #include "net.h"
+#include "nats.h"
 #include "nvs_flash.h"
 #include "screen.h"
 
@@ -39,6 +40,7 @@ static void show(void)
     } else {
         snprintf(l[3], sizeof(l[3]), "TIME NOT KNOWN");
     }
+    snprintf(l[4], sizeof(l[4]), "%s", nats_state());
     uint8_t in, out;
     if (io_read(&in, &out)) {
         char i_on[9] = "--------", o_on[9] = "--------";

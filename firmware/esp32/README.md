@@ -5,9 +5,9 @@ for an ESP32-S3. The plan,
 and what is still to do, is Phase 4 of
 [plan-esp32.md](../../docs/plan-esp32.md#phase-4--the-board-shell).
 
-**It is not ready for a door.** The controller runs, with its policy in flash,
-but there is no NATS connection yet, so a normal build gets no policy and arms
-nothing.
+**It is not ready for a door.** The controller runs, gets its policy over NATS
+and keeps it in flash. But it has no card reader yet: a tap can only come over
+NATS. And it connects without TLS, so card values cross the network unencrypted.
 
 | File | What |
 |---|---|
@@ -16,6 +16,7 @@ nothing.
 | `main/core.c` | runs the module (WAMR), and does what it asks |
 | `main/store.c` | the policy's log, in LittleFS |
 | `main/io.c` | relays and inputs (PCF8575), with the [fail-safe rules](../../docs/hardware.md#fail-safe-behaviour) |
+| `main/nats.cpp` | the NATS connection: policy, commands, events, status, health |
 | `main/clock.c` | the DS3231, and whether the time can be trusted |
 | `main/net.c` | WiFi or the wired port (W5500), DHCP and SNTP |
 | `setup.py` | gives a board its identity and network, over USB |
@@ -38,8 +39,9 @@ idf.py -C firmware/esp32 -p COM5 build flash monitor
 python firmware/esp32/setup.py COM5
 ```
 
-It asks for the controller code, the location, and the WiFi network and its
-password. Leave the network empty to use the cable: a board uses one or the
+It asks for the controller code, the location, the WiFi network and its
+password, and the NATS server and its `.creds` file (the role is
+[`access-controller`](../../contract/nats_roles/access-controller.yaml)). Leave the network empty to use the cable: a board uses one or the
 other, never both.
 
 WiFi must be 2.4 GHz, the name is case-sensitive, and the board needs its
@@ -50,7 +52,21 @@ the number of a
 
 Prefer the cable for a door. Anyone nearby can jam WiFi; the door keeps working
 from the policy in flash, but a revoked card or a lockdown does not arrive until
-the network is back. The password is not encrypted in flash yet (Phase 5).
+the network is back. The password and the NATS
+credentials are not encrypted in flash yet (Phase 5).
+
+The screen's fifth line is the NATS connection. `NATS REFUSES US` means the
+credentials are wrong or revoked. Its second line is the policy:
+
+| | |
+|---|---|
+| `POLICY OK` | current |
+| `POLICY OK, OFFLINE` | from flash, at most 72 hours old |
+| `NO POLICY YET` | none, or too old: every tap is denied |
+| `WAITING FOR THE TIME` | every tap is denied until the network brings it |
+
+The first time a board meets a policy bucket, it empties its store and restarts
+once.
 
 ## Test it on a board
 

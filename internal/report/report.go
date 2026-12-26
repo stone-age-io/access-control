@@ -1,0 +1,130 @@
+// Package report is what a controller says about itself: the body of its health
+// endpoint, and of the Linux controller's status page. It is only the shapes,
+// so that the ESP32 board (internal/board) answers with the same ones.
+package report
+
+import "time"
+
+// Report is the full diagnostics snapshot, serialized to /status.json and
+// rendered by the /status HTML template.
+type Report struct {
+	GeneratedAt time.Time        `json:"generatedAt"`
+	Identity    Identity         `json:"identity"`
+	Build       Build            `json:"build"`
+	NATS        NATSStatus       `json:"nats"`
+	Policy      PolicyStatus     `json:"policy"`
+	Portals     []PortalView     `json:"portals"`
+	Fire        []FireStatus     `json:"fire"`
+	AuxOutputs  []AuxLive        `json:"auxOutputs"`
+	AuxInputs   []AuxLive        `json:"auxInputs"`
+	Decisions   []DecisionRecord `json:"decisions,omitempty"` // most-recent first; never in Health
+	Alarms      []AlarmRecord    `json:"alarms"`              // most-recent first
+}
+
+// Identity is the controller's configured identity and hardware selection.
+type Identity struct {
+	Controller  string    `json:"controller"`
+	Location    string    `json:"location"`
+	SubjectsApp string    `json:"subjectsApp"`
+	Driver      string    `json:"driver"`
+	Model       string    `json:"model"`
+	Reader      string    `json:"reader"`
+	StartedAt   time.Time `json:"startedAt"`
+	Uptime      string    `json:"uptime"`
+}
+
+// Build is the binary's build provenance, read from the embedded VCS info.
+type Build struct {
+	GoVersion string `json:"goVersion"`
+	Revision  string `json:"revision"`
+	Time      string `json:"time"`
+	Modified  bool   `json:"modified"`
+}
+
+// NATSStatus is the controller's NATS connection health.
+type NATSStatus struct {
+	Connected  bool   `json:"connected"`
+	URL        string `json:"url"`
+	Reconnects uint64 `json:"reconnects"`
+}
+
+// PolicyStatus reports whether policy has synced, from where, and what loaded.
+// State is "synced" (live KV), "cached" (running on the offline snapshot, NATS
+// unreachable), or "loading" (default-deny boot window). SyncedAt is the cache's
+// freshness time, meaningful only when State is "cached".
+type PolicyStatus struct {
+	Synced   bool           `json:"synced"`
+	State    string         `json:"state"`
+	SyncedAt time.Time      `json:"syncedAt"`
+	Counts   map[string]int `json:"counts"`
+}
+
+// PortalView joins a portal bound to this controller (the authoritative "what
+// this box should drive" set) with its live runtime state and hardware binding.
+// Armed is false when a bound portal has no live state yet — the "bound, not
+// armed" case worth surfacing during install.
+type PortalView struct {
+	Code     string `json:"code"`
+	Type     string `json:"type"`
+	Location string `json:"location"`
+	Armed    bool   `json:"armed"`
+
+	Posture  string `json:"posture"`
+	Source   string `json:"source"`
+	Door     string `json:"door"`
+	Held     bool   `json:"held"`
+	Override string `json:"override"`
+	AuthOpen bool   `json:"authOpen"`
+
+	LockRelay       int `json:"lockRelay"`
+	DpsInput        int `json:"dpsInput"`
+	RexInput        int `json:"rexInput"`
+	HeldOpenSeconds int `json:"heldOpenSeconds"`
+	ReaderAddress   int `json:"readerAddress"`
+
+	// Logical wiring sense the box armed each line with (vs. the board's electrical
+	// polarity). Maglock = fail-safe energize-to-lock; DpsInvert/RexInvert = the
+	// contact reads normally-open (DPS) / normally-closed (REX); RexUnlock = a REX
+	// press also pulses the strike.
+	Maglock   bool `json:"maglock"`
+	DpsInvert bool `json:"dpsInvert"`
+	RexInvert bool `json:"rexInvert"`
+	RexUnlock bool `json:"rexUnlock"`
+}
+
+// FireStatus reports a location's fire-input state (active = alarms suppressed).
+type FireStatus struct {
+	Location string `json:"location"`
+	Active   bool   `json:"active"`
+}
+
+// DecisionRecord is one recent credential decision, retained for the diagnostics
+// page so a field tech can tap a card and see exactly how it resolved. The
+// credential value is kept verbatim — confirming the decoded card number is the
+// point of the view.
+type DecisionRecord struct {
+	At     time.Time `json:"at"`
+	Portal string    `json:"portal"`
+	Cred   string    `json:"cred"`
+	User   string    `json:"user"`
+	Allow  bool      `json:"allow"`
+	Reason string    `json:"reason"`
+}
+
+// AlarmRecord is one recent emitted alarm (forced/held/held_clear/no_entry, or an
+// area intrusion), retained
+// for the diagnostics page so door wiring can be verified during install.
+type AlarmRecord struct {
+	At     time.Time `json:"at"`
+	Portal string    `json:"portal"`
+	Kind   string    `json:"kind"`
+}
+
+// AuxLive is the runtime's live view of one aux point. Energized applies to
+// outputs, Active to inputs.
+type AuxLive struct {
+	Code      string `json:"code"`
+	Location  string `json:"location"`
+	Energized bool   `json:"energized"`
+	Active    bool   `json:"active"`
+}

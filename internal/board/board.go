@@ -19,6 +19,7 @@ import (
 
 	"github.com/stone-age-io/access-control/internal/core"
 	"github.com/stone-age-io/access-control/internal/policy"
+	"github.com/stone-age-io/access-control/internal/report"
 	"github.com/stone-age-io/access-control/internal/statuskv"
 	"github.com/stone-age-io/access-control/internal/subjects"
 )
@@ -32,6 +33,15 @@ const (
 // ReasonNoTime denies every tap until the board knows the time. A schedule or
 // a credential's dates cannot be judged without it.
 const ReasonNoTime = "deny_no_time"
+
+// ReasonNoPolicy denies every tap until the board holds a whole policy that is
+// not too old.
+const ReasonNoPolicy = "deny_no_policy"
+
+// maxAge is how old a policy kept in flash may be at a start: the Linux
+// controller's default. An older one opens nothing until NATS brings a new one,
+// because a card may have been revoked since.
+const maxAge = 72 * time.Hour
 
 // reconcileEvery is how often what is armed is compared with policy when
 // nothing changed: for schedule boundaries, unused grants, and a relay that
@@ -85,9 +95,10 @@ type Board struct {
 	unix  time.Time     // zero until the time is known
 	since time.Duration // since the board started
 
-	synced  bool // a whole policy has been received, now or before a restart
-	settled bool // the relays that nothing claims have been let go
-	dirty   bool // policy changed since the last reconcile
+	synced  bool      // there is a whole policy to decide by
+	kept    time.Time // it is from flash, last known to be current then; zero: from NATS
+	settled bool      // the relays that nothing claims have been let go
+	dirty   bool      // policy changed since the last reconcile
 	next    time.Duration
 
 	portals map[string]core.ArmedPortal
@@ -102,13 +113,15 @@ type Board struct {
 	dotl    map[string]time.Duration // portal -> when its held-open alarm is due
 	status  map[string][]byte        // every status key as it should be; nil: still to be deleted
 	failing map[string]bool          // what failed to arm, so it is logged once
+	alarms  []report.AlarmRecord     // the last few, newest first
 }
 
-// New returns a board that drives nothing yet. synced says whether m already
-// holds a whole policy, from before a restart.
-func New(cfg Config, m *core.Model, synced bool, sh Shell) *Board {
+// New returns a board that drives nothing yet. kept is when the whole policy that
+// m holds from before a restart was last known to be current; zero if it holds
+// none.
+func New(cfg Config, m *core.Model, kept time.Time, sh Shell) *Board {
 	return &Board{
-		cfg: cfg, m: m, sh: sh, synced: synced, dirty: true,
+		cfg: cfg, m: m, sh: sh, synced: !kept.IsZero(), kept: kept, dirty: true,
 		subj:    subjects.New(cfg.App),
 		p:       core.NewPortals(),
 		aux:     core.NewAux(),
@@ -131,6 +144,10 @@ func (b *Board) Now(unix time.Time, since time.Duration) {
 	if !learned {
 		return
 	}
+	if !b.kept.IsZero() && unix.Sub(b.kept) > maxAge {
+		b.synced = false
+		b.sh.Log("the policy in flash is too old to use: " + b.kept.Format(time.RFC3339))
+	}
 	// Status was not published without a time. Publish it all now.
 	b.dirty = true
 	for _, in := range b.aux.Inputs() {
@@ -142,6 +159,10 @@ func (b *Board) Now(unix time.Time, since time.Duration) {
 }
 
 func (b *Board) timeKnown() bool { return !b.unix.IsZero() }
+
+// Ready is whether taps and commands can be decided: there is a whole policy,
+// and the time to judge it by. Until then nothing is unlocked but an exit.
+func (b *Board) Ready() bool { return b.synced && b.timeKnown() }
 
 // at is the time for the door windows, which must work without a clock: an exit
 // must not read as forced. Without one it counts from 1970, so nothing that asks
@@ -165,8 +186,11 @@ func (b *Board) ts() string {
 // Changed says that a policy record changed. The next Tick acts on it.
 func (b *Board) Changed() { b.dirty = true }
 
-// Synced says that a whole policy has been received.
-func (b *Board) Synced() { b.synced, b.dirty = true, true }
+// Synced says that the policy is whole and current, from NATS.
+func (b *Board) Synced() {
+	b.dirty = b.dirty || !b.synced
+	b.synced, b.kept = true, time.Time{}
+}
 
 // Tick is to be called about once a second, and when the caller is otherwise
 // idle: it raises held-open alarms, and keeps what is armed in step with
@@ -375,10 +399,10 @@ func (b *Board) dropInputs(code string, kind int) {
 }
 
 // applyHold holds a strike open while its portal's posture is unlocked, and
-// publishes the portal's status. Without a time, nothing is held open.
+// publishes the portal's status. Until the board is ready, nothing is held open.
 func (b *Board) applyHold(portal string) {
 	held, ok := false, true
-	if b.timeKnown() {
+	if b.Ready() {
 		held, ok = b.p.Hold(b.m, portal, b.unix)
 	}
 	if ok && held != b.held[portal] {
@@ -471,14 +495,28 @@ func (b *Board) Tap(portal, credential, source string) {
 	if _, ok := b.portals[portal]; !ok {
 		return
 	}
-	d := policy.Decision{Reason: ReasonNoTime}
-	if b.timeKnown() {
+	var d policy.Decision
+	switch {
+	case !b.timeKnown():
+		d.Reason = ReasonNoTime
+	case !b.synced:
+		d.Reason = ReasonNoPolicy
+	default:
 		d = b.p.Tap(b.m, portal, credential, b.unix)
 	}
 	if d.Allow {
 		b.sh.Pulse(b.portals[portal].LockRelay, d.Pulse)
 	}
 	b.tapEvent(portal, d.User, source, d)
+}
+
+// Subscriptions are the subjects whose messages go to Message.
+func (b *Board) Subscriptions() []string {
+	loc := b.cfg.Location
+	return []string{
+		b.subj.TapWildcard(loc), b.subj.PostureWildcard(loc), b.subj.GrantWildcard(loc),
+		b.subj.OutputWildcard(loc), b.subj.Fire(loc),
+	}
 }
 
 // Message handles a message from NATS: a tap, a command or the fire signal.
@@ -534,7 +572,7 @@ type command struct {
 func (b *Board) accept(portal, action string) bool {
 	_, drives := b.portals[portal]
 	state := ""
-	if !b.synced || !b.timeKnown() {
+	if !b.Ready() {
 		state = core.PolicyLoading
 	}
 	refusal := core.CommandRefusal(drives, state)
@@ -616,6 +654,7 @@ func (b *Board) alarm(portal, alarm string) {
 	if !ok || b.aux.Suppressed(b.m, loc, alarm) {
 		return
 	}
+	b.remember(portal, alarm)
 	b.publish(b.subj.EventAlarm(loc, ptype, portal), alarmEvent{Type: alarm, TS: b.ts()})
 }
 
@@ -625,6 +664,7 @@ func (b *Board) intrusion(area, point string) {
 	if b.aux.Suppressed(b.m, loc, core.AlarmIntrusion) {
 		return
 	}
+	b.remember(point, core.AlarmIntrusion)
 	b.publish(b.subj.EventAlarm(loc, subjects.AreaType, area),
 		alarmEvent{Type: core.AlarmIntrusion, Point: point, TS: b.ts()})
 }

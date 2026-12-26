@@ -12,6 +12,13 @@ record for that period, and this file starts where the versioned releases do.
 
 ## [Unreleased]
 
+### Changed
+
+- **The `access-controller` NATS role gains one permission:** publish on
+  `$JS.API.CONSUMER.MSG.NEXT.KV_ACC_POLICY.>`. The ESP32 board, which is still
+  in development, needs it to read policy. The Linux controller does not, so
+  existing installs need no change.
+
 ### Fixed
 
 - **`demo-seed` no longer writes events in the future.** A seeded tap or alarm

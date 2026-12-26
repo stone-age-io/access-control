@@ -158,7 +158,7 @@ func hostFile(rt wazero.Runtime) error {
 		NewFunctionBuilder().WithFunc(func(relay, held int32) {
 		effect("hold %d %s", relay, [2]string{"off", "on"}[held])
 	}).Export("relay_hold").
-		NewFunctionBuilder().WithFunc(func(_ context.Context, m api.Module, s, sn, d, dn uint32) {
+		NewFunctionBuilder().WithFunc(func(_ context.Context, m api.Module, s, sn, d, dn, _ uint32) {
 		effect("publish %s %s", text(m, s, sn), text(m, d, dn))
 	}).Export("publish").
 		NewFunctionBuilder().WithFunc(func(_ context.Context, m api.Module, k, kn, v, vn uint32) int32 {
@@ -168,6 +168,11 @@ func hostFile(rt wazero.Runtime) error {
 		}
 		return 1
 	}).Export("status_put").
+		NewFunctionBuilder().WithFunc(func(_ context.Context, m api.Module, s, n uint32) {
+		effect("health %s", text(m, s, n))
+	}).Export("health_reply").
+		NewFunctionBuilder().WithFunc(func(s, n uint32) {}).Export("subscribe").
+		NewFunctionBuilder().WithFunc(func(s, n uint32) {}).Export("health_subject").
 		NewFunctionBuilder().WithFunc(func(_ context.Context, m api.Module, s, n uint32) {
 		effect("log %s", text(m, s, n))
 	}).Export("log").
@@ -265,7 +270,10 @@ func (m *module) play(line string) {
 		m.call("message", uint64(len(a)), uint64(len(b)))
 	case "offline", "online":
 		offline = call == "offline"
-	case "tick", "resend":
+	case "health":
+		m.write("nats://test", "v1")
+		m.call("health", 1, 0, 11, 2)
+	case "tick", "resend", "heartbeat":
 		m.call(call)
 	default:
 		log.Fatalf("unknown call %q", line)

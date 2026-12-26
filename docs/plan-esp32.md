@@ -267,18 +267,40 @@ It is built in slices, each run on the board before the next:
    cable was in.
 2. **The controller** (built): the core and its store, arming, taps, commands,
    inputs, alarms, events and status, in one Go package (`internal/board`)
-   that runs in the module. The firmware does what it asks. A script of 92
+   that runs in the module. The firmware does what it asks. A script of 94
    calls (`internal/board/scenario.txt`) has the same effects in native Go, in
-   the module on a PC, and on the F8. Nothing goes out yet: with no network,
-   the test gives it messages over USB.
+   the module on a PC, and on the F8.
    With it, **WiFi and setup** (built): `setup.py` writes the identity and the
    WiFi network to NVS over USB. On the F8, WiFi, DHCP and SNTP work: the time
    comes within 5 s of the address, a board that starts without the time gets
    it, and a dropped connection is back in about 9 s. The wired port is still
    to be checked with a cable.
-3. **NATS**: connect, heartbeat, health, and what the controller sends and
-   receives.
-4. **The policy watch**, with the age limit on a policy kept in flash.
+3. **NATS** (built): heartbeat, discovery and health, taps and commands in,
+   events and status out. A task of its own sends, because a dying connection
+   can hold a sender for ten seconds and a door must not wait for that. An
+   event waits for the connection, up to 256 of them, and keeps its own time.
+4. **The policy watch** (built), with an age limit of 72 hours on a policy kept
+   in flash. A bucket made anew has no delete markers for the cards the board
+   holds, so the board notes when its bucket was made, and starts again with an
+   empty store if that differs.
+
+   Slices 3 and 4 passed on the F8, over WiFi, against a real accessd and NATS
+   server with JWT credentials and the permissions in
+   `contract/nats_roles/access-controller.yaml`, and 1,000 people: a tap over
+   NATS is answered in about 30 ms (1 s when a collection falls on it); a card
+   revoked or deleted while the board was off is refused once it has synced;
+   with the server down, doors work, also after a restart, and the events come
+   when it is back.
+
+   **A sync is slow:** 14 s for 2,022 records at every start, so about 5
+   minutes for 20,000 people. Until it is done the board decides on the policy
+   in flash, so a revocation made while it was off can take that long. Only 3 s
+   of the 14 are the board's: nats-esp32 reads its socket a byte at a time. Fix
+   that there first. If it is still too slow, keep the last revision and start
+   after it (below).
+
+   Still to do: TLS, which must come before a door (Phase 5), since card values
+   cross the network.
 5. **OSDP readers**, then the screen's blanking.
 
 The ESP-IDF app around the core. Each piece turns hardware or network into
@@ -351,7 +373,8 @@ caught up (`on_synced`, the cache's freshness stamp), and carries on from its
 last revision after a reconnect or a gap. The board can keep the last
 revision in its store and start after it on boot, getting only the changes
 since. Its NATS role needs `$JS.API.CONSUMER.CREATE.KV_ACC_POLICY.>` and
-`$JS.FC.>`.
+`$JS.API.CONSUMER.MSG.NEXT.KV_ACC_POLICY.>` (the mirror pulls), and
+`$JS.API.STREAM.INFO.KV_ACC_POLICY` to see when the bucket was made.
 
 Done when: every row of [What works with NATS down](controller.md#36-what-works-with-nats-down)
 behaves as on Linux, except what the parity decision leaves out.
@@ -361,6 +384,7 @@ behaves as on Linux, except what the parity decision leaves out.
 Decide these before the first board is installed: changing the partition table
 later needs a USB reflash on site.
 
+- **TLS** to the NATS server. The board connects without it today.
 - **Partitions:** two app slots for over-the-air updates, NVS, and the store.
 - **Flash encryption and secure boot.** The store holds every credential value
   (on Linux the cache file is `0600`). NATS credentials and OSDP keys go in

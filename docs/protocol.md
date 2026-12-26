@@ -868,12 +868,14 @@ runtime command override, else scheduled posture (`autoPosture` while
 
 The ESP32 board denies every tap with `deny_no_time`, before step 1, until it
 knows the time: a schedule or a credential's dates cannot be judged without it.
+It then denies with `deny_no_policy` until it has a whole policy that is not
+too old.
 
 | Concept | Values |
 | :--- | :--- |
 | Posture | `secure` · `free_access` · `unlocked` · `lockdown` · `disabled` |
 | Status (user/cred) | `active` (anything else denies: `suspended`, `revoked`) |
-| Reason codes | `allow_grant` · `allow_posture_unlocked` · `allow_posture_free_access` · `allow_command_grant` · `deny_unknown_credential` · `deny_revoked` · `deny_not_yet_valid` · `deny_expired` · `deny_no_access` · `deny_schedule_closed` · `deny_lockdown` · `deny_point_disabled` · `deny_unknown_point` · `deny_no_time` (ESP32 board only) |
+| Reason codes | `allow_grant` · `allow_posture_unlocked` · `allow_posture_free_access` · `allow_command_grant` · `deny_unknown_credential` · `deny_revoked` · `deny_not_yet_valid` · `deny_expired` · `deny_no_access` · `deny_schedule_closed` · `deny_lockdown` · `deny_point_disabled` · `deny_unknown_point` · `deny_no_time` · `deny_no_policy` (ESP32 board only, both) |
 
 > [!WARNING]
 > **Reason codes are a public contract**

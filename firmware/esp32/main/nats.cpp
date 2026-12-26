@@ -1,0 +1,316 @@
+#include "nats.h"
+
+#include <atomic>
+#include <string>
+
+#include "control.h"
+#include "esp_app_desc.h"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "esp_random.h"
+#include "espidf_nats.h"
+#include "espidf_nats/service.h"
+#include "nvs.h"
+
+static const char *TAG = "nats";
+
+#define POLICY_BUCKET "ACC_POLICY"
+#define STATUS_SUBJECT "$KV.ACC_STATUS."
+#define PING_MS 20000 // a dead connection shows within two of these
+
+// The client's own task calls every function that is given to it here. They may
+// wait for the control thread, which never waits for them.
+static NATS *client;
+static NATSService *service;
+static std::string url, bucket; // bucket: when the one our policy is from was made
+static std::atomic<bool> connected, refused, checked;
+static std::atomic<uint32_t> connects;
+
+// ---- Coming in ---------------------------------------------------------------
+
+static void hand_over(nats_kind_t kind, const char *a = "", size_t alen = 0, const char *b = "", size_t blen = 0)
+{
+    nats_event_t *e = (nats_event_t *)heap_caps_malloc(sizeof(*e) + alen + blen, MALLOC_CAP_SPIRAM);
+    if (e == NULL) {
+        // Going on would leave a hole in the policy. A restart fetches it all.
+        ESP_LOGE(TAG, "no memory for a message");
+        abort();
+    }
+    e->kind = kind;
+    e->alen = alen;
+    e->blen = blen;
+    memcpy(e->data, a, alen);
+    memcpy(e->data + alen, b, blen);
+    control_nats(e);
+}
+
+extern "C" void nats_subscribe(const char *subject, size_t len)
+{
+    if (client == NULL) {
+        return;
+    }
+    client->subscribe(std::string(subject, len).c_str(), [](nats_msg_t m) {
+        hand_over(NATS_MESSAGE, m.subject, strlen(m.subject), m.data, m.size);
+    });
+}
+
+static void start_mirror(void)
+{
+    static bool started; // after a reconnect the client carries on by itself
+    if (started) {
+        return;
+    }
+    started = client->kv_mirror(
+                  POLICY_BUCKET, ">",
+                  [](const nats_kv_entry_t &e) {
+                      hand_over(e.op == NATS_KV_PUT ? NATS_PUT : NATS_DELETE, e.key, strlen(e.key), e.value, e.size);
+                  },
+                  []() { hand_over(NATS_SYNCED); }) >= 0;
+}
+
+// check_bucket asks when the policy bucket was made. A bucket that is not the one
+// our policy came from has no delete markers for our keys, so a card revoked in
+// between would stay: the store must start again from nothing.
+static void check_bucket(void)
+{
+    client->request_with_timeout(
+        "$JS.API.STREAM.INFO.KV_" POLICY_BUCKET, "",
+        [](nats_msg_t m) {
+            cJSON *root = cJSON_ParseWithLength(m.data, m.size);
+            const char *created = cJSON_GetStringValue(cJSON_GetObjectItem(root, "created"));
+            if (created == NULL) {
+                ESP_LOGW(TAG, "no bucket " POLICY_BUCKET " yet: %.*s", m.size, m.data);
+            } else if (bucket == created) {
+                checked = true;
+                start_mirror();
+            } else {
+                checked = true;
+                hand_over(NATS_NEW_BUCKET, created, strlen(created));
+            }
+            cJSON_Delete(root);
+        },
+        3000);
+}
+
+extern "C" void nats_bucket_is(const char *created, size_t len)
+{
+    nvs_handle_t h;
+    ESP_ERROR_CHECK(nvs_open("acc", NVS_READWRITE, &h));
+    ESP_ERROR_CHECK(nvs_set_str(h, "bucket", std::string(created, len).c_str()));
+    ESP_ERROR_CHECK(nvs_commit(h));
+    nvs_close(h);
+}
+
+// ---- Going out -----------------------------------------------------------------
+
+typedef struct {
+    bool event;
+    char headers[64];
+    size_t len;
+    char *data;     // after the subject
+    char subject[]; // terminated
+} out_t;
+
+static QueueHandle_t out; // of out_t *
+
+static bool enqueue(const char *prefix, const char *subject, size_t subject_len, const char *data, size_t len,
+                    bool event, const char *headers)
+{
+    size_t p = strlen(prefix);
+    out_t *o = (out_t *)heap_caps_calloc(1, sizeof(*o) + p + subject_len + 1 + len, MALLOC_CAP_SPIRAM);
+    if (o == NULL) {
+        return false;
+    }
+    o->event = event;
+    strlcpy(o->headers, headers, sizeof(o->headers));
+    memcpy(o->subject, prefix, p);
+    memcpy(o->subject + p, subject, subject_len);
+    o->data = o->subject + p + subject_len + 1;
+    o->len = len;
+    memcpy(o->data, data, len);
+    if (xQueueSend(out, &o, 0) != pdTRUE) {
+        free(o);
+        return false;
+    }
+    return true;
+}
+
+extern "C" void nats_publish(const char *subject, size_t subject_len, const char *data, size_t len, bool event)
+{
+    if (client == NULL || (!event && !connected)) {
+        return;
+    }
+    char headers[64] = "";
+    if (event) { // so that ACC_EVENTS stores it once, however often we send it
+        snprintf(headers, sizeof(headers), "NATS/1.0\r\nNats-Msg-Id: %08lx%08lx%08lx\r\n\r\n", (unsigned long)esp_random(),
+                 (unsigned long)esp_random(), (unsigned long)esp_random());
+    }
+    if (!enqueue("", subject, subject_len, data, len, event, headers)) {
+        ESP_LOGE(TAG, "too much waits to be sent; lost: %.*s", (int)subject_len, subject);
+    }
+}
+
+extern "C" bool nats_status(const char *key, size_t key_len, const char *value, size_t len)
+{
+    return connected &&
+           enqueue(STATUS_SUBJECT, key, key_len, value, len, false, len == 0 ? "NATS/1.0\r\nKV-Operation: DEL\r\n\r\n" : "");
+}
+
+// The sender. Sending can take ten seconds when a connection dies.
+static void sender(void *arg)
+{
+    TickType_t asked = 0;
+    for (;;) {
+        if (connected && !checked && xTaskGetTickCount() - asked > pdMS_TO_TICKS(3000)) {
+            asked = xTaskGetTickCount();
+            check_bucket();
+        }
+        out_t *o;
+        if (xQueuePeek(out, &o, pdMS_TO_TICKS(500)) != pdTRUE) {
+            continue;
+        }
+        if (o->event && !connected) {
+            vTaskDelay(pdMS_TO_TICKS(500));
+            continue;
+        }
+        bool sent = client->publish_binary_with_headers(o->subject, o->headers[0] ? o->headers : NULL, o->data, o->len);
+        if (sent || !o->event || connected) { // refused while connected: it will never go
+            if (!sent) {
+                ESP_LOGW(TAG, "not sent: %s", o->subject);
+            }
+            xQueueReceive(out, &o, 0);
+            free(o);
+        }
+    }
+}
+
+// ---- Health --------------------------------------------------------------------
+
+static std::string health_subject;
+static QueueHandle_t replies; // of char *, one deep
+
+extern "C" void nats_health_subject(const char *subject, size_t len) { health_subject.assign(subject, len); }
+
+extern "C" void nats_health_reply(const char *data, size_t len)
+{
+    if (client == NULL) {
+        return;
+    }
+    char *r = (char *)heap_caps_calloc(1, len + 1, MALLOC_CAP_SPIRAM);
+    if (r != NULL) {
+        memcpy(r, data, len);
+        if (xQueueSend(replies, &r, 0) != pdTRUE) {
+            free(r);
+        }
+    }
+}
+
+static void on_health(NATSServiceRequest &request)
+{
+    char *r;
+    if (xQueueReceive(replies, &r, 0) == pdTRUE) {
+        free(r); // it came too late for an earlier request
+    }
+    hand_over(NATS_HEALTH);
+    if (xQueueReceive(replies, &r, pdMS_TO_TICKS(4000)) != pdTRUE) {
+        request.respond_error("503", "the controller is busy");
+        return;
+    }
+    request.respond(r);
+    free(r);
+}
+
+// version is ours as semver, which the service protocol insists on.
+static const char *version(void)
+{
+    const char *v = esp_app_get_description()->version;
+    v += *v == 'v';
+    int major, minor, patch;
+    return sscanf(v, "%d.%d.%d", &major, &minor, &patch) == 3 ? v : "0.0.0-dev";
+}
+
+// ---- The connection --------------------------------------------------------------
+
+static std::string setting(nvs_handle_t h, const char *key)
+{
+    size_t n = 0;
+    if (nvs_get_str(h, key, NULL, &n) != ESP_OK || n == 0) {
+        return "";
+    }
+    std::string s(n, 0);
+    nvs_get_str(h, key, s.data(), &n);
+    s.resize(n - 1); // without the terminator
+    return s;
+}
+
+extern "C" void nats_open(const char *code, const char *location)
+{
+    nvs_handle_t h;
+    if (nvs_open("acc", NVS_READONLY, &h) != ESP_OK) {
+        return;
+    }
+    std::string server = setting(h, "nats"), creds = setting(h, "creds");
+    bucket = setting(h, "bucket");
+    nvs_close(h);
+    if (server.empty() || code[0] == 0) {
+        return;
+    }
+    size_t colon = server.find(':');
+    int port = colon == std::string::npos ? NATS_DEFAULT_PORT : atoi(server.c_str() + colon + 1);
+    server.resize(colon == std::string::npos ? server.size() : colon);
+    url = "nats://" + server + ":" + std::to_string(port);
+
+    out = xQueueCreate(256, sizeof(out_t *));
+    replies = xQueueCreate(1, sizeof(char *));
+    client = new NATS(server.c_str(), port);
+    if (!creds.empty() && !client->set_creds(creds.c_str())) {
+        ESP_LOGE(TAG, "the credentials are no .creds file");
+    }
+    client->set_ping_interval(PING_MS);
+    client->on_connect = []() {
+        connects++;
+        refused = checked = false;
+        connected = true;
+        ESP_LOGI(TAG, "connected to %s", url.c_str());
+    };
+    client->on_disconnect = [](nats_disconnect_reason_t why, const char *text) {
+        bool was = connected.exchange(false);
+        refused = why == NATS_DISCONNECT_AUTH;
+        ESP_LOGW(TAG, "not connected: %s", text != NULL ? text : "");
+        if (was) {
+            hand_over(NATS_OFFLINE);
+        }
+    };
+    client->on_error = [](nats_error_code_t, const char *text) { ESP_LOGW(TAG, "the server says: %s", text); };
+
+    service = new NATSService(client, "access-controller", version(), "Stone-Age.io access controller");
+    service->add_metadata("code", code);
+    service->add_metadata("location", location);
+}
+
+extern "C" void nats_start(void)
+{
+    if (client == NULL) {
+        ESP_LOGW(TAG, "no server set");
+        return;
+    }
+    // Not in a queue group: two boards with one code must both answer.
+    if (!service->add_endpoint("health", on_health, health_subject.c_str(), "") || !service->start()) {
+        ESP_LOGE(TAG, "no service discovery");
+    }
+    if (out == NULL || replies == NULL ||
+        xTaskCreate(sender, "nats_out", 6144, NULL, CONTROL_PRIORITY, NULL) != pdPASS) {
+        ESP_LOGE(TAG, "no memory");
+        abort();
+    }
+    client->connect(0);
+}
+
+extern "C" bool nats_connected(void) { return connected; }
+extern "C" const char *nats_url(void) { return url.c_str(); }
+extern "C" uint32_t nats_reconnects(void) { return connects > 0 ? connects - 1 : 0; }
+
+extern "C" const char *nats_state(void)
+{
+    return client == NULL ? "NO NATS SERVER SET" : connected ? "NATS CONNECTED" : refused ? "NATS REFUSES US" : "NATS NOT CONNECTED";
+}

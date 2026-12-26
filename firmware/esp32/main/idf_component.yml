@@ -3,3 +3,6 @@ dependencies:
   espressif/w5500: "2.0.1"
   espressif/wasm-micro-runtime: "^2.4.0"
   joltwallet/littlefs: "^1.23.4"
+  nats-esp32:
+    git: https://github.com/stone-age-io/nats-esp32.git
+    version: "v3.0.0"

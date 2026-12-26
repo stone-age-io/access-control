@@ -11,7 +11,7 @@
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "io.h"
-#include "outbox.h"
+#include "nats.h"
 #include "store.h"
 #include "wasm_export.h"
 
@@ -28,8 +28,8 @@ static wasm_exec_env_t env;
 static uint32_t buf_app, buf_size; // the buffer we share with the module
 
 static struct {
-    wasm_function_inst_t open, start, now, set_inputs, message, tick, resend, apply, remove, synced, gc, compact,
-        compact_step;
+    wasm_function_inst_t open, start, now, set_inputs, message, tick, resend, heartbeat, health, ready, apply, remove, synced, gc,
+        compact, compact_step;
 } fn;
 
 // ---- What the module calls -------------------------------------------------
@@ -69,15 +69,23 @@ static void imp_relay_hold(wasm_exec_env_t e, int32_t relay, int32_t held)
     BENCH_EFFECT("hold %" PRId32 " %s", relay, held ? "on" : "off");
     io_hold(relay, held);
 }
-static void imp_publish(wasm_exec_env_t e, const char *subject, int32_t slen, const char *data, int32_t dlen)
+static void imp_publish(wasm_exec_env_t e, const char *subject, int32_t slen, const char *data, int32_t dlen,
+                        int32_t event)
 {
     BENCH_EFFECT("publish %.*s %.*s", (int)slen, subject, (int)dlen, data);
-    outbox_publish(subject, slen, data, dlen);
+    nats_publish(subject, slen, data, dlen, event);
+}
+static void imp_subscribe(wasm_exec_env_t e, const char *subject, int32_t n) { nats_subscribe(subject, n); }
+static void imp_health_subject(wasm_exec_env_t e, const char *subject, int32_t n) { nats_health_subject(subject, n); }
+static void imp_health_reply(wasm_exec_env_t e, const char *data, int32_t n)
+{
+    BENCH_EFFECT("health %.*s", (int)n, data);
+    nats_health_reply(data, n);
 }
 static int32_t imp_status_put(wasm_exec_env_t e, const char *key, int32_t klen, const char *value, int32_t vlen)
 {
     BENCH_EFFECT("status %.*s%s%.*s", (int)klen, key, vlen > 0 ? " " : "", (int)vlen, value);
-    return outbox_status(key, klen, value, vlen);
+    return nats_status(key, klen, value, vlen) || BENCH_ONLINE;
 }
 static void imp_log(wasm_exec_env_t e, const char *msg, int32_t n)
 {
@@ -95,7 +103,10 @@ static NativeSymbol natives[] = {
     {"relay_disarm", (void *)imp_relay_disarm, "(i)", NULL},
     {"relay_pulse", (void *)imp_relay_pulse, "(ii)", NULL},
     {"relay_hold", (void *)imp_relay_hold, "(ii)", NULL},
-    {"publish", (void *)imp_publish, "(*~*~)", NULL},
+    {"publish", (void *)imp_publish, "(*~*~i)", NULL},
+    {"subscribe", (void *)imp_subscribe, "(*~)", NULL},
+    {"health_subject", (void *)imp_health_subject, "(*~)", NULL},
+    {"health_reply", (void *)imp_health_reply, "(*~)", NULL},
     {"status_put", (void *)imp_status_put, "(*~*~)i", NULL},
     {"log", (void *)imp_log, "(*~)", NULL},
 };
@@ -195,6 +206,9 @@ int core_open(void)
     fn.message = find("message");
     fn.tick = find("tick");
     fn.resend = find("resend");
+    fn.heartbeat = find("heartbeat");
+    fn.health = find("health");
+    fn.ready = find("ready");
     fn.apply = find("apply");
     fn.remove = find("remove");
     fn.synced = find("synced");
@@ -210,15 +224,15 @@ int core_open(void)
     return keys;
 }
 
-bool core_start(const char *code, const char *location, const char *app)
+void core_start(const char *code, const char *location, const char *app)
 {
     char both[128];
     int n = snprintf(both, sizeof(both), "%s%s", code, location);
     if (n >= (int)sizeof(both) || !copy_in(both, n, app, strlen(app))) {
-        return false;
+        core_fail("the settings", "too long");
     }
     uint32_t argv[3] = {strlen(code), strlen(location), strlen(app)};
-    return call(fn.start, 3, argv) == 1;
+    call(fn.start, 3, argv);
 }
 
 void core_now(int64_t unix_ms, int64_t since_ms)
@@ -251,6 +265,16 @@ static int32_t call0(wasm_function_inst_t f)
 
 void core_tick(void) { call0(fn.tick); }
 void core_resend(void) { call0(fn.resend); }
+void core_heartbeat(void) { call0(fn.heartbeat); }
+bool core_ready(void) { return call0(fn.ready) != 0; }
+
+void core_health(bool connected, uint32_t reconnects, const char *url, const char *version)
+{
+    if (copy_in(url, strlen(url), version, strlen(version))) {
+        uint32_t argv[4] = {connected, reconnects, strlen(url), strlen(version)};
+        call(fn.health, 4, argv);
+    }
+}
 void core_gc(void) { call0(fn.gc); }
 
 bool core_put(const char *key, size_t key_len, const char *value, size_t value_len)

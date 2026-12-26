@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "core.h"
 #include "driver/usb_serial_jtag.h"
@@ -13,16 +14,20 @@
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "io.h"
+#include "nats.h"
+#include "nvs.h"
 #include "store.h"
 
 // Each line in is a call, as in internal/board/scenario.txt, or one of our own:
 //
+//   nats      take the NATS settings, before "start", with the same two words
 //   relays    say which relays are on
 //   live      go on as normal, with the real time and inputs
 //   gc        collect, and say how long it took
 //   restart   lose nothing
 //   fail      do what a failed module does
 //   wipe      empty the store, and restart
+//   set       write a setting (see nats.h) to NVS; "\n" is a new line
 //
 // Each line out starts with '@': "@=" and an effect, or "@done" and how long
 // the call took.
@@ -74,16 +79,38 @@ static void say_relays(void)
     bench_effect("relays %s%s", ok ? "" : "FAULT ", n > 0 ? on : "-");
 }
 
+static void set(const char *key, char *value)
+{
+    char *to = value;
+    for (const char *from = value; *from; from++) {
+        if (from[0] == '\\' && from[1] == 'n') {
+            *to++ = '\n';
+            from++;
+        } else {
+            *to++ = *from;
+        }
+    }
+    *to = 0;
+    nvs_handle_t h;
+    ESP_ERROR_CHECK(nvs_open("acc", NVS_READWRITE, &h));
+    ESP_ERROR_CHECK(nvs_set_str(h, key, value));
+    ESP_ERROR_CHECK(nvs_commit(h));
+    nvs_close(h);
+}
+
 static void play(char *line)
 {
     int64_t t = esp_timer_get_time();
     char *call = strsep(&line, " ");
     char *a = strsep(&line, " ");
+    static char none[1];
     char *b = line;
     a = a ? a : "";
-    b = b ? b : "";
+    b = b ? b : none;
     if (strcmp(call, "start") == 0) {
-        bench_effect("synced %d", core_start(a, b, ""));
+        core_start(a, b, "");
+    } else if (strcmp(call, "nats") == 0) {
+        nats_open(a, b);
     } else if (strcmp(call, "now") == 0) {
         core_now(strtoll(a, NULL, 10) * 1000, strtoll(b, NULL, 10) * 1000); // "-" is 0: not known
     } else if (strcmp(call, "inputs") == 0) {
@@ -101,11 +128,17 @@ static void play(char *line)
             bench_effect("del failed");
         }
     } else if (strcmp(call, "synced") == 0) {
-        core_synced(1);
+        core_synced(*a ? strtoll(a, NULL, 10) : time(NULL));
     } else if (strcmp(call, "msg") == 0) {
         core_message(a, strlen(a), b, strlen(b));
     } else if (strcmp(call, "tick") == 0) {
         core_tick();
+    } else if (strcmp(call, "heartbeat") == 0) {
+        core_heartbeat();
+    } else if (strcmp(call, "health") == 0) {
+        core_health(true, 0, "nats://test", "v1");
+    } else if (strcmp(call, "set") == 0) {
+        set(a, b);
     } else if (strcmp(call, "resend") == 0) {
         core_resend();
     } else if (strcmp(call, "offline") == 0 || strcmp(call, "online") == 0) {

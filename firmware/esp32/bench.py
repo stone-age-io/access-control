@@ -90,8 +90,6 @@ def scenario(b):
     for m in re.finditer(r"^> (.*)\n((?:= .*\n?)*)", text, re.M):
         call, want = m[1].strip(), m[2].splitlines()
         got, ms = b.play(call)
-        if call.startswith("start "):
-            got.remove("= synced 0")
         calls += 1
         times.append((ms, call[:50]))
         if got != want:
@@ -143,7 +141,7 @@ def doors(b):
 
     b.restart("restart")
     check("through a restart: the maglock stayed locked", b.relays(), "2")
-    check("the policy is still there", b.play("start BOX1 hq")[0], ["= synced 1"])
+    b.play("start BOX1 hq")
     b.play("live")
     time.sleep(1.5)
     check("armed again; the lockdown was an override, and is gone", b.relays(), "23")
@@ -161,6 +159,15 @@ def doors(b):
     check("both doors are open", b.relays(), "13")
     b.restart("fail")
     check("a failed module locks every door", b.relays(), "2")
+
+
+    b.play("start BOX1 hq")
+    b.play("synced 1")  # last current in 1970
+    b.restart("restart")
+    b.play("start BOX1 hq")
+    b.play("live")
+    time.sleep(8)  # the network brings the time
+    check("a policy that is too old opens nothing", b.relays(), "2")
 
     print(f"       a collection: {b.play('gc')[1]:.0f} ms")
     b.restart("wipe")

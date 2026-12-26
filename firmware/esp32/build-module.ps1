@@ -24,7 +24,7 @@ $out = Join-Path $PSScriptRoot "core.wasm"
 # Every package the module imports from this repo. A new import that is not
 # here fails the build, which is the cue to add it.
 $packages = "internal/board", "internal/core", "internal/logstore", "internal/policy", "internal/policykv", "internal/statuskv",
-    "internal/subjects", "spike/wamr/events", "firmware/esp32/module"
+    "internal/report", "internal/subjects", "spike/wamr/events", "firmware/esp32/module"
 
 Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
 foreach ($dir in $packages) {

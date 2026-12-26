@@ -20,100 +20,19 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/stone-age-io/access-control/config"
 	"github.com/stone-age-io/access-control/internal/controller"
+	"github.com/stone-age-io/access-control/internal/report"
 )
 
-// Report is the full diagnostics snapshot, serialized to /status.json and
-// rendered by the /status HTML template.
-type Report struct {
-	GeneratedAt time.Time                   `json:"generatedAt"`
-	Identity    Identity                    `json:"identity"`
-	Build       Build                       `json:"build"`
-	NATS        NATSStatus                  `json:"nats"`
-	Policy      PolicyStatus                `json:"policy"`
-	Portals     []PortalView                `json:"portals"`
-	Fire        []FireStatus                `json:"fire"`
-	AuxOutputs  []controller.AuxLive        `json:"auxOutputs"`
-	AuxInputs   []controller.AuxLive        `json:"auxInputs"`
-	Decisions   []controller.DecisionRecord `json:"decisions,omitempty"` // most-recent first; never in Health
-	Alarms      []controller.AlarmRecord    `json:"alarms"`              // most-recent first
-}
-
-// Identity is the controller's configured identity and hardware selection.
-type Identity struct {
-	Controller  string    `json:"controller"`
-	Location    string    `json:"location"`
-	SubjectsApp string    `json:"subjectsApp"`
-	Driver      string    `json:"driver"`
-	Model       string    `json:"model"`
-	Reader      string    `json:"reader"`
-	StartedAt   time.Time `json:"startedAt"`
-	Uptime      string    `json:"uptime"`
-}
-
-// Build is the binary's build provenance, read from the embedded VCS info.
-type Build struct {
-	GoVersion string `json:"goVersion"`
-	Revision  string `json:"revision"`
-	Time      string `json:"time"`
-	Modified  bool   `json:"modified"`
-}
-
-// NATSStatus is the controller's NATS connection health.
-type NATSStatus struct {
-	Connected  bool   `json:"connected"`
-	URL        string `json:"url"`
-	Reconnects uint64 `json:"reconnects"`
-}
-
-// PolicyStatus reports whether policy has synced, from where, and what loaded.
-// State is "synced" (live KV), "cached" (running on the offline snapshot, NATS
-// unreachable), or "loading" (default-deny boot window). SyncedAt is the cache's
-// freshness time, meaningful only when State is "cached".
-type PolicyStatus struct {
-	Synced   bool           `json:"synced"`
-	State    string         `json:"state"`
-	SyncedAt time.Time      `json:"syncedAt"`
-	Counts   map[string]int `json:"counts"`
-}
-
-// PortalView joins a portal bound to this controller (the authoritative "what
-// this box should drive" set) with its live runtime state and hardware binding.
-// Armed is false when a bound portal has no live state yet — the "bound, not
-// armed" case worth surfacing during install.
-type PortalView struct {
-	Code     string `json:"code"`
-	Type     string `json:"type"`
-	Location string `json:"location"`
-	Armed    bool   `json:"armed"`
-
-	Posture  string `json:"posture"`
-	Source   string `json:"source"`
-	Door     string `json:"door"`
-	Held     bool   `json:"held"`
-	Override string `json:"override"`
-	AuthOpen bool   `json:"authOpen"`
-
-	LockRelay       int `json:"lockRelay"`
-	DpsInput        int `json:"dpsInput"`
-	RexInput        int `json:"rexInput"`
-	HeldOpenSeconds int `json:"heldOpenSeconds"`
-	ReaderAddress   int `json:"readerAddress"`
-
-	// Logical wiring sense the box armed each line with (vs. the board's electrical
-	// polarity). Maglock = fail-safe energize-to-lock; DpsInvert/RexInvert = the
-	// contact reads normally-open (DPS) / normally-closed (REX); RexUnlock = a REX
-	// press also pulses the strike.
-	Maglock   bool `json:"maglock"`
-	DpsInvert bool `json:"dpsInvert"`
-	RexInvert bool `json:"rexInvert"`
-	RexUnlock bool `json:"rexUnlock"`
-}
-
-// FireStatus reports a location's fire-input state (active = alarms suppressed).
-type FireStatus struct {
-	Location string `json:"location"`
-	Active   bool   `json:"active"`
-}
+// The report's parts are in internal/report, shared with the ESP32 board.
+type (
+	Report       = report.Report
+	Identity     = report.Identity
+	Build        = report.Build
+	NATSStatus   = report.NATSStatus
+	PolicyStatus = report.PolicyStatus
+	PortalView   = report.PortalView
+	FireStatus   = report.FireStatus
+)
 
 // ReportSource produces a fresh Report on demand. The HTTP handlers depend on
 // this interface so they can be tested with a fake.

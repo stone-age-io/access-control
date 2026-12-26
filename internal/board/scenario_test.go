@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/stone-age-io/access-control/internal/core"
+	"github.com/stone-age-io/access-control/internal/report"
 )
 
 var update = flag.Bool("update", false, "write scenario.txt's effects again")
@@ -57,8 +58,8 @@ func (p *player) play(t *testing.T, line string) []string {
 	p.effects = nil
 	switch call {
 	case "start":
-		p.m = core.NewModel()
-		p.b = New(Config{Code: a, Location: b}, p.m, false, p)
+		p.m = core.NewModelWith(uncounted{core.MapRecords{}})
+		p.b = New(Config{Code: a, Location: b}, p.m, time.Time{}, p)
 	case "now":
 		since, err := strconv.Atoi(b)
 		if err != nil {
@@ -93,6 +94,10 @@ func (p *player) play(t *testing.T, line string) []string {
 		p.b.Synced()
 	case "msg":
 		p.b.Message(a, []byte(b))
+	case "heartbeat":
+		p.b.Heartbeat()
+	case "health":
+		p.add("health %s", p.b.Health(report.NATSStatus{Connected: true, URL: "nats://test"}, "v1"))
 	case "tick":
 		p.b.Tick()
 	case "offline", "online":
@@ -137,5 +142,48 @@ func TestScenario(t *testing.T) {
 	}
 	if len(out) != len(want) {
 		t.Fatalf("scenario.txt has %d lines, the play gave %d", len(want), len(out))
+	}
+}
+
+// uncounted is a store that cannot say how many records it holds, like the
+// board's log.
+type uncounted struct{ core.Records }
+
+// A policy kept in flash opens doors after a restart, but not once it is too
+// old, and a current one from NATS puts that right.
+func TestKeptPolicy(t *testing.T) {
+	at := time.Date(2027, 1, 5, 14, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		name  string
+		kept  time.Time
+		want  string
+		ready bool
+	}{
+		{"none", time.Time{}, ReasonNoPolicy, false},
+		{"fresh", at.Add(-71 * time.Hour), "allow_posture_unlocked", true},
+		{"too old", at.Add(-73 * time.Hour), ReasonNoPolicy, false},
+	} {
+		p := &player{m: core.NewModel()}
+		if _, err := p.m.Apply("portal.front", []byte(
+			`{"code":"front","type":"door","location":"hq","posture":"unlocked","controller":"BOX1","lockRelay":1}`)); err != nil {
+			t.Fatal(err)
+		}
+		p.b = New(Config{Code: "BOX1", Location: "hq"}, p.m, c.kept, p)
+		p.b.Now(at, 0)
+		p.b.Tick()
+		tap := func() string {
+			p.effects = nil
+			p.b.Tap("front", "CARD1", "nats")
+			return strings.Join(p.effects, "\n")
+		}
+		held := slices.Contains(p.effects, "= hold 1 on")
+		if got := tap(); !strings.Contains(got, `"reason":"`+c.want+`"`) || held != c.ready || p.b.Ready() != c.ready {
+			t.Errorf("%s: held %v, tap gave %s, want %s", c.name, held, got, c.want)
+		}
+		p.b.Synced()
+		p.b.Tick()
+		if got := tap(); !strings.Contains(got, "allow_posture_unlocked") {
+			t.Errorf("%s, then synced: tap gave %s", c.name, got)
+		}
 	}
 }

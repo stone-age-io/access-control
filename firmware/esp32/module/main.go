@@ -31,6 +31,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"runtime"
 	"strconv"
@@ -40,6 +41,8 @@ import (
 	"github.com/stone-age-io/access-control/internal/board"
 	"github.com/stone-age-io/access-control/internal/core"
 	"github.com/stone-age-io/access-control/internal/logstore"
+	"github.com/stone-age-io/access-control/internal/report"
+	"github.com/stone-age-io/access-control/internal/subjects"
 	"github.com/stone-age-io/access-control/spike/wamr/events"
 )
 
@@ -198,6 +201,11 @@ func apply(keyLen, valLen uint32) int32 {
 	}
 	key := string(buf[:keyLen])
 	val := buf[keyLen : keyLen+valLen]
+	// Nearly every record of a sync after a restart. Reading it is much quicker
+	// than parsing it.
+	if have, ok, err := log.Get(key); err == nil && ok && bytes.Equal(have, val) {
+		return applyUnchanged
+	}
 	*records = logRecords{}
 	ok, _ := model.Apply(key, val)
 	switch {
@@ -309,13 +317,31 @@ func relayPulse(relay, seconds int32)
 //go:wasmimport env relay_hold
 func relayHold(relay, held int32)
 
+// publish sends a message. event is 1 for one that ACC_EVENTS stores, which must
+// not be lost over an outage, nor stored twice.
+//
 //go:wasmimport env publish
-func publish(subject unsafe.Pointer, subjectLen int32, data unsafe.Pointer, dataLen int32)
+func publish(subject unsafe.Pointer, subjectLen int32, data unsafe.Pointer, dataLen, event int32)
 
 // status_put with no value deletes the key. It returns 0 if it was not sent.
 //
 //go:wasmimport env status_put
 func statusPut(key unsafe.Pointer, keyLen int32, value unsafe.Pointer, valueLen int32) int32
+
+// subscribe has the messages on a subject given to message.
+//
+//go:wasmimport env subscribe
+func subscribe(subject unsafe.Pointer, n int32)
+
+// health_subject says where health requests come.
+//
+//go:wasmimport env health_subject
+func healthSubject(subject unsafe.Pointer, n int32)
+
+// health_reply is the answer to health, during that call.
+//
+//go:wasmimport env health_reply
+func healthReply(data unsafe.Pointer, n int32)
 
 //go:wasmimport env log
 func hostLog(msg unsafe.Pointer, n int32)
@@ -329,7 +355,7 @@ func (shell) Pulse(relay, seconds int)         { relayPulse(int32(relay), int32(
 func (shell) Hold(relay int, held bool)        { relayHold(int32(relay), flag(held)) }
 
 func (shell) Publish(subject string, data []byte) {
-	publish(unsafe.Pointer(unsafe.StringData(subject)), int32(len(subject)), unsafe.Pointer(unsafe.SliceData(data)), int32(len(data)))
+	publish(unsafe.Pointer(unsafe.StringData(subject)), int32(len(subject)), unsafe.Pointer(unsafe.SliceData(data)), int32(len(data)), flag(subjects.IsEvent(subject)))
 }
 
 func (shell) DeleteStatus(key string) bool {
@@ -350,8 +376,8 @@ func flag(b bool) int32 {
 }
 
 // start makes the controller, from its code, its location and the subjects'
-// app token, back to back in the buffer. Call it once, after open. It returns 1
-// if the log holds a whole policy, 0 if not, and -1 on a bad call.
+// app token, back to back in the buffer, and subscribes. Call it once, after
+// open. It returns 0, or -1 on a bad call.
 //
 //go:wasmexport start
 func start(codeLen, locationLen, appLen uint32) int32 {
@@ -359,11 +385,48 @@ func start(codeLen, locationLen, appLen uint32) int32 {
 		return -1
 	}
 	rest := string(buf[:codeLen+locationLen+appLen])
-	_, synced, _ := log.Get(syncedKey)
+	var kept time.Time
+	if v, ok, _ := log.Get(syncedKey); ok {
+		if unix, err := strconv.ParseInt(string(v), 10, 64); err == nil {
+			kept = time.Unix(unix, 0).UTC()
+		}
+	}
 	ctl = board.New(board.Config{
 		Code: rest[:codeLen], Location: rest[codeLen : codeLen+locationLen], App: rest[codeLen+locationLen:],
-	}, model, synced, shell{})
-	return flag(synced)
+	}, model, kept, shell{})
+	for _, s := range ctl.Subscriptions() {
+		subscribe(unsafe.Pointer(unsafe.StringData(s)), int32(len(s)))
+	}
+	s := ctl.HealthSubject()
+	healthSubject(unsafe.Pointer(unsafe.StringData(s)), int32(len(s)))
+	return 0
+}
+
+// ready is 1 when taps and commands can be decided (Board.Ready).
+//
+//go:wasmexport ready
+func ready() int32 { return flag(ctl != nil && ctl.Ready()) }
+
+//go:wasmexport heartbeat
+func heartbeat() {
+	if ctl != nil {
+		ctl.Heartbeat()
+	}
+}
+
+// health answers a health request, through health_reply. The server's URL and
+// the firmware's version lie back to back in the buffer.
+//
+//go:wasmexport health
+func health(connected, reconnects, urlLen, versionLen uint32) {
+	if ctl == nil || uint64(urlLen)+uint64(versionLen) > uint64(len(buf)) {
+		return
+	}
+	text := string(buf[:urlLen+versionLen])
+	data := ctl.Health(report.NATSStatus{
+		Connected: connected != 0, URL: text[:urlLen], Reconnects: uint64(reconnects),
+	}, text[urlLen:])
+	healthReply(unsafe.Pointer(unsafe.SliceData(data)), int32(len(data)))
 }
 
 // now sets the time, in milliseconds: since 1970, or 0 while that is not known,
@@ -406,9 +469,9 @@ func tick() {
 	}
 }
 
-// synced says that a whole policy has been received, at unix seconds. The log
-// keeps it, so the board has a policy after a restart too. It returns what
-// apply does.
+// synced says that the policy is whole and current, at unix seconds, or 0 while the
+// time is not known. The log keeps the time, so that after a restart the board
+// knows how old its policy is. It returns what apply does.
 //
 //go:wasmexport synced
 func synced(unix int64) int32 {
@@ -416,6 +479,9 @@ func synced(unix int64) int32 {
 		return applyRefused
 	}
 	ctl.Synced()
+	if unix <= 0 {
+		return applyUnchanged
+	}
 	return logPut(syncedKey, []byte(strconv.FormatInt(unix, 10)))
 }
 
