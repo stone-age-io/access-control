@@ -17,7 +17,7 @@ const toast = useToast()
 const recordId = route.params.id as string | undefined
 const isEdit = computed(() => !!recordId)
 
-const MODELS: ControllerModel[] = ['kincony-server-mini', 'kincony-pi5r8']
+const MODELS: ControllerModel[] = ['kincony-server-mini', 'kincony-pi5r8', 'kincony-f8']
 
 const form = ref({
   code: '',

@@ -12,12 +12,24 @@ record for that period, and this file starts where the versioned releases do.
 
 ## [Unreleased]
 
+### Added
+
+- **A controller on an ESP32 board, the KinCony F8, in development.** It decides
+  by the same rules as the Linux controller, from the same policy, and keeps
+  working when the network is down. **Do not put it on a door yet:** no real OSDP
+  reader, door contact or lock has been tried on it, nor its wired network port.
+  You build its firmware yourself, from `firmware/esp32`; no release carries it.
+  See [KinCony F8](docs/hardware.md#9-kincony-f8-esp32-s3).
+- **`kincony-f8` as a controller model** in the console, with its relays and
+  inputs. A migration adds it when `accessd` starts. `access-controller` refuses
+  to start with this model, since the board runs its own firmware.
+
 ### Changed
 
-- **The `access-controller` NATS role gains one permission:** publish on
-  `$JS.API.CONSUMER.MSG.NEXT.KV_ACC_POLICY.>`. The ESP32 board, which is still
-  in development, needs it to read policy. The Linux controller does not, so
-  existing installs need no change.
+- **The `access-controller` NATS role gains permissions** that only the ESP32
+  board needs: publish on `$JS.API.CONSUMER.MSG.NEXT.KV_ACC_POLICY.>`, and the
+  ones it reads its firmware updates with. Apply `contract/` again before you use
+  such a board. The Linux controller needs no change.
 
 ### Fixed
 

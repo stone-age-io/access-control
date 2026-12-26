@@ -47,7 +47,7 @@ export type PointType = 'monitor' | 'intrusion' | 'tamper_24h' | 'fire'
  * `events.source` select — migration 1750000044 — and with internal/subjects.
  */
 export type EventSource = 'nats' | 'osdp' | 'command' | 'badge'
-export type ControllerModel = 'kincony-server-mini' | 'kincony-pi5r8'
+export type ControllerModel = 'kincony-server-mini' | 'kincony-pi5r8' | 'kincony-f8'
 export type ControllerStatus = 'online' | 'offline'
 
 /** A PocketBase geoPoint value. Note longitude is `lon`, not `lng`. */

@@ -719,7 +719,9 @@ Then the **read-path** pass: `1750000045`–`1750000048` (events list, unacknowl
 denied-tap indexes, each composite ending in its sort's tiebreak column; `1750000047` also drops three unused
 `audit_logs` indexes), and `1750000049` (`events.user_name`, the cardholder's name resolved at projection time).
 Then `1750000050` (`cardholders.checked_in_at` + `checked_in_location`, whether a visitor is on site and where; no
-cascade, so deleting a site leaves its visitors on the list).
+cascade, so deleting a site leaves its visitors on the list). Then `1750000051` (`controllers.model` gains
+`kincony-f8`, the ESP32 board: its profile in `internal/drivers/hardware` exists for the console only, its firmware is
+`firmware/esp32`, and `access-controller` refuses the model).
 The dev fixtures `1750000010` (now an empty no-op; it seeded the `admin@local.dev` operator) and `1750000014`
 (seeded portals set NATS-only, `reader_address = -1`) sit among these, both guarded to touch only the seeded fixture.
 

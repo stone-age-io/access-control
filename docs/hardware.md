@@ -17,10 +17,14 @@ The design rationale for the driver layer is in the repo's `CLAUDE.md`.
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | KinCony Server-Mini (Pi CM4) | `kincony-server-mini` | native GPIO char device | 8 | 8 | pin map verified; polarity bench-item |
 | KinCony Pi5R8 (Pi CM5) | `kincony-pi5r8` | MCP23017 over I2C | 8 | 8 | topology from KinCony flow; polarity + 2nd expander bench-items |
+| KinCony F8 (ESP32-S3) | `kincony-f8` | PCF8575 over I2C, by its own firmware | 8 | 8 | in development, not ready for a door |
 
-Both run on Linux edge hardware only. Each supports three reader options: a
-simulated NATS reader (the default), a real OSDP reader on the board's RS485
-bus, or both at once (see [§6](#6-readers)).
+The first two run `access-controller` on Linux. Each supports three reader
+options: a simulated NATS reader (the default), a real OSDP reader on the
+board's RS485 bus, or both at once (see [§6](#6-readers)). The F8 runs its own
+firmware with the same rules, and has no config file: see
+[§9](#9-kincony-f8-esp32-s3). What the sections before it say about drivers and
+`controller.*` keys is about the Linux boards.
 
 ---
 
@@ -398,7 +402,46 @@ commissioning record to check the bench against.
 
 ---
 
-## 9. Where to Go Next
+## 9. KinCony F8 (ESP32-S3)
+
+Model string `kincony-f8`. It has no Linux: it runs the firmware in
+[`firmware/esp32`](../firmware/esp32/README.md), which says how to build it, set
+a board up and update it. Portals and aux points are bound to it in the console
+like to any controller. `access-controller` refuses to start with this model.
+
+All relays and inputs are on one PCF8575 I2C expander at `0x24`, active low both
+ways:
+
+| Logical | Label | PCF8575 pin |
+| :--- | :--- | :--- |
+| input 1–8 | IN1–IN8 | P0–P7 |
+| relay 1–8 | OUT1–OUT8 | P8–P15 |
+
+What differs from a Linux board:
+
+- **Readers** are always `both`: every portal takes taps over NATS, and one with
+  a `reader_address` of 0 or more has an OSDP reader on the RS485 port too.
+- **The offline policy** is always kept, and is used for 72 hours.
+- **No time, no entry.** After a power cut it denies every tap until it knows the
+  time, from its clock's battery or the network. Exit buttons still work.
+- **At most 32,768 cardholders**, with one card each.
+- **No status page and no Prometheus metrics.** Its screen shows the state, and
+  it answers the [health request](controller.md#service-discovery-and-health).
+- **Each relay has a manual switch** that can only force it on. The firmware
+  cannot see it: it opens a strike whatever the policy says, and keeps a maglock
+  locked.
+
+> [!WARNING]
+> **Keep it in a locked enclosure**
+> Its flash is not encrypted. Whoever takes the board can read its card values
+> and logins, and whoever reaches its USB port can replace its firmware.
+
+Still to be tried on it: a real OSDP reader and the RS485 port, the wired network
+port, door contacts, and a real lock.
+
+---
+
+## 10. Where to Go Next
 
 - What runs on each box, offline behaviour and its status page: [Edge Controller (access-controller)](controller.md)
 - The config keys that select a driver, model and reader: [Configuration Reference](configuration.md)

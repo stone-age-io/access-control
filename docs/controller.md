@@ -115,6 +115,9 @@ profile ([Supported Boards](hardware.md#1-supported-boards)):
 | `kincony-server-mini` | `gpiochip0` (GPIO char device) | `/dev/ttyAMA0`, 9600 baud |
 | `kincony-pi5r8` | `/dev/i2c-1` (MCP23017 at `0x20`) | `/dev/ttyAMA2`, 9600 baud |
 
+The KinCony F8 (`kincony-f8`) is not in this table: it runs
+[its own firmware](hardware.md#9-kincony-f8-esp32-s3), not this program.
+
 The process must be able to open these. The repo does not ship or document a
 service user, group or udev rule, so set access up to suit your image. The
 serial transport and both hardware drivers are Linux only.
@@ -127,7 +130,8 @@ The controller survives a boot with NATS unreachable (see
 - the config fails to load or validate (see
   [What Gets Rejected](configuration.md#12-what-gets-rejected));
 - `controller.model` names no known profile while the driver or reader needs
-  one (`unknown controller model`);
+  one (`unknown controller model`), or names the F8, which runs its own
+  firmware;
 - the GPIO or I2C driver fails to initialize;
 - the model has no RS485 port, or the serial port fails to open, under
   `reader: osdp` or `both`;
