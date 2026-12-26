@@ -631,6 +631,9 @@ Notes for scripts:
 - An aux point carries both `energized` and `active`. `energized` applies to
   outputs and `active` to inputs.
 - `decisions` and `alarms` are newest first, at most 50 each.
+- Only the ESP32 board has `board`: `freeRam`, `lowestRam` (the least since it
+  started) and `freePsram` in bytes, and `resetReason`, why it last started: 1
+  is power, 3 a restart it asked for, 4 to 7 a crash, 9 a supply that dipped.
 
 ### Field troubleshooting
 

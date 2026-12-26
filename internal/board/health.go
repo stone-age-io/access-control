@@ -37,8 +37,8 @@ func (b *Board) remember(portal, kind string) {
 }
 
 // Health is the answer to a health request, as the Linux controller gives it.
-// The caller knows the NATS connection and the firmware's version.
-func (b *Board) Health(conn report.NATSStatus, version string) []byte {
+// The caller knows the NATS connection, the firmware's version and the hardware.
+func (b *Board) Health(conn report.NATSStatus, version string, hw report.Board) []byte {
 	r := report.Report{
 		GeneratedAt: b.unix,
 		Identity: report.Identity{
@@ -47,6 +47,7 @@ func (b *Board) Health(conn report.NATSStatus, version string) []byte {
 			Uptime: b.since.Round(time.Second).String(),
 		},
 		Build:      report.Build{Revision: version},
+		Board:      &hw,
 		NATS:       conn,
 		Policy:     report.PolicyStatus{Synced: b.synced, State: "loading", SyncedAt: b.kept, Counts: b.m.Counts()},
 		Portals:    []report.PortalView{},

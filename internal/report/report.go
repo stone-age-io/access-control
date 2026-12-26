@@ -11,6 +11,7 @@ type Report struct {
 	GeneratedAt time.Time        `json:"generatedAt"`
 	Identity    Identity         `json:"identity"`
 	Build       Build            `json:"build"`
+	Board       *Board           `json:"board,omitempty"` // the ESP32 board only
 	NATS        NATSStatus       `json:"nats"`
 	Policy      PolicyStatus     `json:"policy"`
 	Portals     []PortalView     `json:"portals"`
@@ -39,6 +40,16 @@ type Build struct {
 	Revision  string `json:"revision"`
 	Time      string `json:"time"`
 	Modified  bool   `json:"modified"`
+}
+
+// Board is how the ESP32 board itself does: its free memory in bytes, and why it
+// last started, as ESP-IDF numbers it (esp_reset_reason_t: 1 is power, 3 a
+// restart it asked for itself, 4 to 7 a crash, 9 a supply that dipped).
+type Board struct {
+	FreeRAM     uint32 `json:"freeRam"`
+	LowestRAM   uint32 `json:"lowestRam"` // the least there was since it started
+	FreePSRAM   uint32 `json:"freePsram"`
+	ResetReason uint32 `json:"resetReason"`
 }
 
 // NATSStatus is the controller's NATS connection health.

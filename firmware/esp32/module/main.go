@@ -434,14 +434,14 @@ func heartbeat() {
 // the firmware's version lie back to back in the buffer.
 //
 //go:wasmexport health
-func health(connected, reconnects, urlLen, versionLen uint32) {
+func health(connected, reconnects, urlLen, versionLen, freeRAM, lowestRAM, freePSRAM, resetReason uint32) {
 	if ctl == nil || uint64(urlLen)+uint64(versionLen) > uint64(len(buf)) {
 		return
 	}
 	text := string(buf[:urlLen+versionLen])
 	data := ctl.Health(report.NATSStatus{
 		Connected: connected != 0, URL: text[:urlLen], Reconnects: uint64(reconnects),
-	}, text[urlLen:])
+	}, text[urlLen:], report.Board{FreeRAM: freeRAM, LowestRAM: lowestRAM, FreePSRAM: freePSRAM, ResetReason: resetReason})
 	healthReply(unsafe.Pointer(unsafe.SliceData(data)), int32(len(data)))
 }
 

@@ -1,0 +1,91 @@
+# rule-router rules for the soak test (README.md): taps and commands for the board
+# F8-TEST at hq. Push them with: stone kv put rules soak @firmware/esp32/soak/rules.yaml
+# main.go knows these seconds and answers; change both or neither.
+
+# Good cards, at two doors in turn, which spares the relays.
+- trigger:
+    schedule:
+      cron: "5 */2 * * * *"
+  action:
+    nats:
+      subject: "acc.hq.tap.door.dock-1"
+      mode: core
+      payload: '{"cred":"{@random.choice(SOAK0000,SOAK0007,SOAK0123,SOAK0456,SOAK0789,SOAK0999)}"}'
+- trigger:
+    schedule:
+      cron: "5 1-59/2 * * * *"
+  action:
+    nats:
+      subject: "acc.hq.tap.door.dock-5"
+      mode: core
+      payload: '{"cred":"{@random.choice(SOAK0001,SOAK0008,SOAK0124,SOAK0457,SOAK0790,SOAK0998)}"}'
+
+# A revoked card, an unknown one, and the one that main.go changes every hour.
+- trigger:
+    schedule:
+      cron: "20 * * * * *"
+  action:
+    nats:
+      subject: "acc.hq.tap.door.dock-2"
+      mode: core
+      payload: '{"cred":"SOAKREVOKED"}'
+- trigger:
+    schedule:
+      cron: "35 * * * * *"
+  action:
+    nats:
+      subject: "acc.hq.tap.door.dock-3"
+      mode: core
+      payload: '{"cred":"SOAKNOBODY"}'
+- trigger:
+    schedule:
+      cron: "45 * * * * *"
+  action:
+    nats:
+      subject: "acc.hq.tap.door.dock-4"
+      mode: core
+      payload: '{"cred":"SOAKTOGGLE"}'
+
+# A door that is locked down for ten minutes of every hour.
+- trigger:
+    schedule:
+      cron: "52 */2 * * * *"
+  action:
+    nats:
+      subject: "acc.hq.tap.door.dock-6"
+      mode: core
+      payload: '{"cred":"SOAK0500"}'
+- trigger:
+    schedule:
+      cron: "30 10 * * * *"
+  action:
+    nats:
+      subject: "acc.hq.cmd.door.dock-6.posture"
+      mode: core
+      payload: '{"posture":"lockdown","actor":"soak","reason":"soak test"}'
+- trigger:
+    schedule:
+      cron: "30 20 * * * *"
+  action:
+    nats:
+      subject: "acc.hq.cmd.door.dock-6.posture"
+      mode: core
+      payload: '{"posture":"clear","actor":"soak","reason":"soak test"}'
+
+# Commands every ten minutes.
+- trigger:
+    schedule:
+      cron: "10 */10 * * * *"
+  action:
+    nats:
+      subject: "acc.hq.cmd.door.dock-2.grant"
+      mode: core
+      payload: '{"actor":"soak","reason":"soak test"}'
+- trigger:
+    schedule:
+      cron: "12 */10 * * * *"
+  action:
+    nats:
+      subject: "acc.hq.cmd.auxout.horn.output"
+      mode: core
+      payload: '{"action":"pulse","seconds":1,"actor":"soak","reason":"soak test"}'

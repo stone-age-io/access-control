@@ -305,8 +305,16 @@ int core_readers(int *online)
 void core_health(bool connected, uint32_t reconnects, const char *url, const char *version)
 {
     if (copy_in(url, strlen(url), version, strlen(version))) {
-        uint32_t argv[4] = {connected, reconnects, strlen(url), strlen(version)};
-        call(fn.health, 4, argv);
+        const uint32_t ram = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+        uint32_t argv[8] = {connected,
+                            reconnects,
+                            strlen(url),
+                            strlen(version),
+                            heap_caps_get_free_size(ram),
+                            heap_caps_get_minimum_free_size(ram),
+                            heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+                            esp_reset_reason()};
+        call(fn.health, 8, argv);
     }
 }
 void core_gc(void) { call0(fn.gc); }

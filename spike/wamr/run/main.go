@@ -290,7 +290,7 @@ func (m *module) play(line string) {
 		offline = call == "offline"
 	case "health":
 		m.write("nats://test", "v1")
-		m.call("health", 1, 0, 11, 2)
+		m.call("health", 1, 0, 11, 2, 1, 2, 3, 4)
 	case "tick", "resend", "heartbeat":
 		m.call(call)
 	default:
