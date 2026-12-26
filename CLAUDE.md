@@ -101,7 +101,8 @@ TinyGo (`firmware/esp32/build-module.ps1`, under pwsh). It fails if the WASM bui
 the fixture (`spike/wamr/fixture`: taps, then door, command and aux events through `spike/wamr/events`) or any call of
 `internal/board/scenario.txt` (the board's whole controller; `go test ./internal/board -update` writes its effects
 again, so read the diff). Code the board builds may not import nats.go, and a new repo import in it must be added to
-the build script's package list, or the job fails. Run it locally per `spike/wamr/README.md`.
+the build script's package list, or the job fails. Run it locally per `spike/wamr/README.md`. A third, **firmware**, builds the ESP-IDF app around that module, signed
+with a key made for the run, and keeps nothing.
 
 ## Release
 
