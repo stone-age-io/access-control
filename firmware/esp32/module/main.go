@@ -35,6 +35,7 @@ import (
 	"errors"
 	"runtime"
 	"strconv"
+	"strings"
 	"time"
 	"unsafe"
 
@@ -60,7 +61,7 @@ var (
 )
 
 // syncedKey is the module's own record in the log: when a whole policy was last
-// received, in unix seconds.
+// received, in unix seconds, then a space and the host's note.
 const syncedKey = "_synced"
 
 func main() {}
@@ -399,7 +400,8 @@ func start(codeLen, locationLen, appLen uint32) int32 {
 	rest := string(buf[:codeLen+locationLen+appLen])
 	var kept time.Time
 	if v, ok, _ := log.Get(syncedKey); ok {
-		if unix, err := strconv.ParseInt(string(v), 10, 64); err == nil {
+		at, _, _ := strings.Cut(string(v), " ")
+		if unix, err := strconv.ParseInt(at, 10, 64); err == nil {
 			kept = time.Unix(unix, 0).UTC()
 		}
 	}
@@ -509,18 +511,33 @@ func tick() {
 
 // synced says that the policy is whole and current, at unix seconds, or 0 while the
 // time is not known. The log keeps the time, so that after a restart the board
-// knows how old its policy is. It returns what apply does.
+// knows how old its policy is, and the host's note, which is in the buffer. The
+// log is written in order, so a note that is there has every record before it.
+// It returns what apply does.
 //
 //go:wasmexport synced
-func synced(unix int64) int32 {
-	if ctl == nil {
+func synced(unix int64, noteLen uint32) int32 {
+	if ctl == nil || noteLen > uint32(len(buf)) {
 		return applyRefused
 	}
 	ctl.Synced()
 	if unix <= 0 {
 		return applyUnchanged
 	}
-	return logPut(syncedKey, []byte(strconv.FormatInt(unix, 10)))
+	return logPut(syncedKey, []byte(strconv.FormatInt(unix, 10)+" "+string(buf[:noteLen])))
+}
+
+// note writes the host's last note to the start of the buffer and returns its
+// length, 0 if there is none.
+//
+//go:wasmexport note
+func note() uint32 {
+	if log == nil {
+		return 0
+	}
+	v, _, _ := log.Get(syncedKey)
+	_, n, _ := bytes.Cut(v, []byte(" "))
+	return uint32(copy(buf[:], n))
 }
 
 //go:wasmexport resend

@@ -1,7 +1,9 @@
 #include "control.h"
 
+#include <inttypes.h>
 #include <pthread.h>
 #include <stdatomic.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/time.h>
@@ -87,6 +89,33 @@ static void read_identity(char *location, size_t location_size, char *app, size_
 }
 #endif
 
+// The last policy record that the store has, and whether one before it is missing
+// because the store failed. The store keeps the revision, so that after a restart we
+// ask only for what came later. It goes with the firmware that wrote it: another
+// one may understand records that this one refused, so it reads them all.
+static uint64_t revision;
+static bool missing;
+
+static void read_revision(void)
+{
+    char note[64], firmware[17];
+    core_note(note, sizeof(note));
+    if (sscanf(note, "%" SCNu64 " %16s", &revision, firmware) != 2 ||
+        strncmp(firmware, esp_app_get_elf_sha256_str(), 16) != 0) {
+        revision = 0;
+    }
+    ESP_LOGI(TAG, "the store has the policy up to revision %" PRIu64, revision);
+}
+
+static void note_current(void)
+{
+    char note[64] = ""; // with a record missing: read it all after a restart
+    if (!missing) {
+        snprintf(note, sizeof(note), "%" PRIu64 " %.16s", revision, esp_app_get_elf_sha256_str());
+    }
+    core_synced(clock_trusted() ? time(NULL) : 0, note);
+}
+
 static bool current;          // NATS has given us the whole policy, and we are connected
 static int64_t next_current;  // when to note it again
 static int64_t next_heartbeat;
@@ -99,10 +128,12 @@ static void on_nats(const nats_event_t *e)
         core_message(a, e->alen, b, e->blen);
         break;
     case NATS_PUT:
-        core_put(a, e->alen, b, e->blen);
+        missing |= !core_put(a, e->alen, b, e->blen);
+        revision = e->revision;
         break;
     case NATS_DELETE:
-        core_remove(a, e->alen);
+        missing |= !core_remove(a, e->alen);
+        revision = e->revision;
         break;
     case NATS_SYNCED:
         ESP_LOGI(TAG, "the policy is current");
@@ -134,9 +165,8 @@ static void on_time(void)
 {
     if (current && uptime_ms() >= next_current) {
         // The store keeps the time, to know after a restart how old its policy is.
-        time_t now = clock_trusted() ? time(NULL) : 0;
-        core_synced(now);
-        next_current = uptime_ms() + (now ? CURRENT_MS : TICK_MS);
+        note_current();
+        next_current = uptime_ms() + (clock_trusted() ? CURRENT_MS : TICK_MS);
     }
     if (nats_connected() && uptime_ms() >= next_heartbeat) {
         core_heartbeat();
@@ -159,6 +189,7 @@ static void *control(void *arg)
         state = "STORE FAULT";
         return NULL;
     }
+    read_revision();
     uint8_t inputs;
     xQueueReceive(inputs_queue, &inputs, portMAX_DELAY); // the first: how things are now
 
@@ -177,7 +208,7 @@ static void *control(void *arg)
     core_tick();
     on_time();
     ESP_LOGI(TAG, "running as \"%s\": %s", code, state);
-    nats_start();
+    nats_start(revision);
 
     int64_t next = uptime_ms() + TICK_MS, last_event = uptime_ms();
     int64_t next_bus = 0; // when to see to the card readers, if nothing comes in from them

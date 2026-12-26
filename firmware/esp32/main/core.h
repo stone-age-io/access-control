@@ -34,13 +34,17 @@ int core_bus(const uint8_t *data, size_t len);
 int core_readers(int *online);
 void core_resend(void);
 
-// core_put and core_remove change one policy record. False if it was refused, or
-// the store failed; the log says which.
+// core_put and core_remove change one policy record. False if the store failed, so
+// it is not kept. A record we do not understand is only logged.
 bool core_put(const char *key, size_t key_len, const char *value, size_t value_len);
 bool core_remove(const char *key, size_t key_len);
 
 // core_synced says that the policy is whole and current now; 0 is a time not known.
-bool core_synced(int64_t unix);
+// The store keeps the note with the time, after every record put before it.
+bool core_synced(int64_t unix, const char *note);
+
+// core_note reads the last note, or "".
+void core_note(char *note, size_t size);
 
 // core_ready is whether taps can be decided: there is a policy, and the time.
 bool core_ready(void);

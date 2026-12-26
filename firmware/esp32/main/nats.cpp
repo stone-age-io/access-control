@@ -37,7 +37,8 @@ static std::atomic<uint32_t> connects;
 
 // ---- Coming in ---------------------------------------------------------------
 
-static void hand_over(nats_kind_t kind, const char *a = "", size_t alen = 0, const char *b = "", size_t blen = 0)
+static void hand_over(nats_kind_t kind, const char *a = "", size_t alen = 0, const char *b = "", size_t blen = 0,
+                      uint64_t revision = 0)
 {
     nats_event_t *e = (nats_event_t *)heap_caps_malloc(sizeof(*e) + alen + blen, MALLOC_CAP_SPIRAM);
     if (e == NULL) {
@@ -46,6 +47,7 @@ static void hand_over(nats_kind_t kind, const char *a = "", size_t alen = 0, con
         abort();
     }
     e->kind = kind;
+    e->revision = revision;
     e->alen = alen;
     e->blen = blen;
     memcpy(e->data, a, alen);
@@ -63,6 +65,8 @@ extern "C" void nats_subscribe(const char *subject, size_t len)
     });
 }
 
+static uint64_t mirror_after; // the revision that the store has everything up to
+
 static void start_mirror(void)
 {
     static bool started; // after a reconnect the client carries on by itself
@@ -72,9 +76,10 @@ static void start_mirror(void)
     started = client->kv_mirror(
                   POLICY_BUCKET, ">",
                   [](const nats_kv_entry_t &e) {
-                      hand_over(e.op == NATS_KV_PUT ? NATS_PUT : NATS_DELETE, e.key, strlen(e.key), e.value, e.size);
+                      hand_over(e.op == NATS_KV_PUT ? NATS_PUT : NATS_DELETE, e.key, strlen(e.key), e.value, e.size,
+                                e.revision);
                   },
-                  []() { hand_over(NATS_SYNCED); }) >= 0;
+                  []() { hand_over(NATS_SYNCED); }, mirror_after) >= 0;
 }
 
 // check_bucket asks when the policy bucket was made. A bucket that is not the one
@@ -91,6 +96,11 @@ static void check_bucket(void)
                 ESP_LOGW(TAG, "no bucket " POLICY_BUCKET " yet: %.*s", m.size, m.data);
             } else if (bucket == created) {
                 checked = true;
+                cJSON *last = cJSON_GetObjectItem(cJSON_GetObjectItem(root, "state"), "last_seq");
+                if (cJSON_GetNumberValue(last) < mirror_after) {
+                    ESP_LOGW(TAG, "the policy bucket was put back to an older copy: reading it all");
+                    mirror_after = 0;
+                }
                 start_mirror();
             } else {
                 checked = true;
@@ -434,8 +444,9 @@ extern "C" void nats_open(const char *code, const char *location)
     service->add_metadata("location", location);
 }
 
-extern "C" void nats_start(void)
+extern "C" void nats_start(uint64_t after)
 {
+    mirror_after = after;
     if (client == NULL) {
         ESP_LOGW(TAG, "no server set");
         return;

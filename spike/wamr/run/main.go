@@ -269,7 +269,13 @@ func (m *module) play(line string) {
 			effect("remove failed: %d", r)
 		}
 	case "synced":
-		m.call("synced", 1)
+		const note = "42 abc"
+		m.write(note, "")
+		m.call("synced", 1, uint64(len(note)))
+		n := uint32(m.call("note"))
+		if got, _ := m.mod.Memory().Read(m.bufPtr, n); string(got) != note {
+			effect("the note came back as %q", got)
+		}
 	case "bus":
 		data, err := hex.DecodeString(strings.Trim(a, "-"))
 		if err != nil {

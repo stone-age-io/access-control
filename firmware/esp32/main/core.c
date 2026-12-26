@@ -29,7 +29,7 @@ static wasm_exec_env_t env;
 static uint32_t buf_app, buf_size; // the buffer we share with the module
 
 static struct {
-    wasm_function_inst_t open, start, now, set_inputs, message, tick, resend, heartbeat, health, ready, bus, readers, apply, remove, synced, gc,
+    wasm_function_inst_t open, start, now, set_inputs, message, tick, resend, heartbeat, health, ready, bus, readers, apply, remove, synced, note, gc,
         compact, compact_step;
 } fn;
 
@@ -229,6 +229,7 @@ int core_open(void)
     fn.apply = find("apply");
     fn.remove = find("remove");
     fn.synced = find("synced");
+    fn.note = find("note");
     fn.gc = find("gc");
     fn.compact = find("compact");
     fn.compact_step = find("compact_step");
@@ -320,7 +321,7 @@ bool core_put(const char *key, size_t key_len, const char *value, size_t value_l
     if (r < 0) {
         ESP_LOGE(TAG, "%s: a record under %.*s", r == -2 ? "the store failed" : "refused", (int)key_len, key);
     }
-    return r >= 0;
+    return r != -2;
 }
 
 bool core_remove(const char *key, size_t key_len)
@@ -333,14 +334,26 @@ bool core_remove(const char *key, size_t key_len)
     if (r < 0) {
         ESP_LOGE(TAG, "a delete failed: %" PRId32, r);
     }
-    return r >= 0;
+    return r != -2;
 }
 
-bool core_synced(int64_t unix)
+bool core_synced(int64_t unix, const char *note)
 {
-    uint32_t argv[2];
+    if (!copy_in(note, strlen(note), "", 0)) {
+        return false;
+    }
+    uint32_t argv[3];
     memcpy(argv, &unix, 8);
-    return call(fn.synced, 2, argv) >= 0;
+    argv[2] = strlen(note);
+    return call(fn.synced, 3, argv) >= 0;
+}
+
+void core_note(char *note, size_t size)
+{
+    size_t n = call0(fn.note);
+    n = n < size ? n : size - 1;
+    memcpy(note, wasm_runtime_addr_app_to_native(inst, buf_app), n);
+    note[n] = 0;
 }
 
 bool core_compact(void)

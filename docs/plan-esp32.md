@@ -297,25 +297,28 @@ It is built in slices, each run on the board before the next:
    with the server down, doors work, also after a restart, and the events come
    when it is back.
 
-   At every start the board reads the whole policy again: 4.4 s for 2,022
-   records after it connects (14 s before nats-esp32 3.0.1). Until then it
-   decides on the policy in flash, so a revocation made while it was off can take
-   that long. If that is too slow, keep the last revision and start after it
-   (below).
+   The store keeps the last revision it has, so after a restart the board reads
+   only what changed since. Until it has, it decides on the policy in flash, so
+   that is how long a revocation made while it was off can take. It reads the
+   whole policy again (4.4 s for 2,022 records) after new firmware, which may
+   understand records that the old one refused, after a failed write to the
+   store, and when the bucket was put back to an older copy.
 
    **20,000 people** (40,047 records, over WiFi and TLS), on the F8:
 
    | | |
    |---|---|
    | First load, into an empty store | 4 min 26 s |
-   | Reading it all again after a restart | 1 min 55 s; 2 min 15 s with taps going |
+   | Current again after a restart | 0.1 to 1.6 s after connecting, 15 to 18 s after the reset |
+   | Reading it all again | 1 min 55 s; 2 min 15 s with taps going |
    | Opening the store at a start, when no tap is answered | 14 s |
    | A tap on the board during that reading | 28 ms, 1 s when a collection falls on it |
    | The same over NATS | 255 ms, 1.2 s at most |
 
-   All 702 taps during the reading after a restart were granted. A card revoked
-   while the board was off was refused once it was done, so **up to about two
-   minutes after it connects**.
+   All 702 taps while it read everything again were granted. Cards revoked,
+   deleted or made again while the board was off were decided right after the
+   short restart. After an update of the firmware, a card revoked during the
+   restart can still work for **up to about two minutes**.
 
    **TLS** (built): on for every server but one written as `nats://`. The
    certificate must be for that name, in date, and signed by the CA given at
@@ -413,8 +416,8 @@ a plain subscription that never sees a delete made while the board was
 offline, while a mirror is an ordered consumer on `KV_ACC_POLICY` that
 replays every key's last entry, delete markers included, says when it has
 caught up (`on_synced`, the cache's freshness stamp), and carries on from its
-last revision after a reconnect or a gap. The board can keep the last
-revision in its store and start after it on boot, getting only the changes
+last revision after a reconnect or a gap. The board keeps the last
+revision in its store and starts after it on boot, getting only the changes
 since. Its NATS role needs `$JS.API.CONSUMER.CREATE.KV_ACC_POLICY.>` and
 `$JS.API.CONSUMER.MSG.NEXT.KV_ACC_POLICY.>` (the mirror pulls), and
 `$JS.API.STREAM.INFO.KV_ACC_POLICY` to see when the bucket was made.

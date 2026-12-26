@@ -128,7 +128,7 @@ static void play(char *line)
             bench_effect("del failed");
         }
     } else if (strcmp(call, "synced") == 0) {
-        core_synced(*a ? strtoll(a, NULL, 10) : time(NULL));
+        core_synced(*a ? strtoll(a, NULL, 10) : time(NULL), "");
     } else if (strcmp(call, "msg") == 0) {
         core_message(a, strlen(a), b, strlen(b));
     } else if (strcmp(call, "bus") == 0) {

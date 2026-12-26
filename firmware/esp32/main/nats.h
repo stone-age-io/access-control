@@ -26,6 +26,7 @@ typedef enum {
 
 typedef struct {
     nats_kind_t kind;
+    uint64_t revision; // of NATS_PUT and NATS_DELETE: its place in the bucket
     size_t alen, blen;
     char data[]; // a, then b
 } nats_event_t; // the receiver frees it
@@ -46,8 +47,9 @@ void nats_update_subject(const char *subject, size_t len);
 // all, so that firmware that gets nowhere is on trial too.
 void nats_trial(void);
 
-// nats_start connects, and keeps connecting.
-void nats_start(void);
+// nats_start connects, and keeps connecting. The policy comes from after that
+// revision, or whole if it is 0.
+void nats_start(uint64_t after);
 
 // nats_publish sends a message. An event waits for the connection if there is none,
 // up to 256 of them; anything else is dropped.
