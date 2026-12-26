@@ -24,6 +24,7 @@ package main
 
 import (
 	"context"
+	"encoding/hex"
 	"flag"
 	"fmt"
 	"log"
@@ -154,6 +155,9 @@ func hostFile(rt wazero.Runtime) error {
 		return 1
 	}).Export("relay_arm").
 		NewFunctionBuilder().WithFunc(func(relay int32) { effect("disarm %d", relay) }).Export("relay_disarm").
+		NewFunctionBuilder().WithFunc(func(_ context.Context, m api.Module, f, n uint32) {
+		effect("rs485 %x", text(m, f, n))
+	}).Export("rs485_send").
 		NewFunctionBuilder().WithFunc(func(relay, seconds int32) { effect("pulse %d %d", relay, seconds) }).Export("relay_pulse").
 		NewFunctionBuilder().WithFunc(func(relay, held int32) {
 		effect("hold %d %s", relay, [2]string{"off", "on"}[held])
@@ -265,6 +269,13 @@ func (m *module) play(line string) {
 		}
 	case "synced":
 		m.call("synced", 1)
+	case "bus":
+		data, err := hex.DecodeString(strings.Trim(a, "-"))
+		if err != nil {
+			log.Fatal(err)
+		}
+		m.write(string(data), "")
+		m.call("bus", uint64(len(data)))
 	case "msg":
 		m.write(a, b)
 		m.call("message", uint64(len(a)), uint64(len(b)))

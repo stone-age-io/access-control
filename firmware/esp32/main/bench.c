@@ -131,6 +131,13 @@ static void play(char *line)
         core_synced(*a ? strtoll(a, NULL, 10) : time(NULL));
     } else if (strcmp(call, "msg") == 0) {
         core_message(a, strlen(a), b, strlen(b));
+    } else if (strcmp(call, "bus") == 0) {
+        uint8_t data[64];
+        size_t n = 0;
+        for (unsigned byte; n < sizeof(data) && sscanf(a, "%2x", &byte) == 1; a += 2) {
+            data[n++] = byte;
+        }
+        core_bus(data, n);
     } else if (strcmp(call, "tick") == 0) {
         core_tick();
     } else if (strcmp(call, "heartbeat") == 0) {

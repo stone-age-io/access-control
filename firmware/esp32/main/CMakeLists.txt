@@ -1,5 +1,5 @@
-idf_component_register(SRCS "main.c" "bench.c" "clock.c" "control.c" "core.c" "io.c" "nats.cpp" "net.c" "screen.c" "store.c"
-                       PRIV_REQUIRES esp_driver_i2c esp_driver_spi esp_driver_gpio esp_driver_usb_serial_jtag esp_eth
+idf_component_register(SRCS "main.c" "bench.c" "clock.c" "control.c" "core.c" "io.c" "nats.cpp" "net.c" "rs485.c" "screen.c" "store.c"
+                       PRIV_REQUIRES esp_driver_i2c esp_driver_spi esp_driver_gpio esp_driver_uart esp_driver_usb_serial_jtag esp_eth
                                      esp_netif esp_event esp_timer esp_app_format esp_wifi nvs_flash pthread
                        EMBED_FILES "../core.wasm")
 

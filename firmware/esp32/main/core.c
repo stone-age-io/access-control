@@ -12,6 +12,7 @@
 #include "esp_timer.h"
 #include "io.h"
 #include "nats.h"
+#include "rs485.h"
 #include "store.h"
 #include "wasm_export.h"
 
@@ -28,7 +29,7 @@ static wasm_exec_env_t env;
 static uint32_t buf_app, buf_size; // the buffer we share with the module
 
 static struct {
-    wasm_function_inst_t open, start, now, set_inputs, message, tick, resend, heartbeat, health, ready, apply, remove, synced, gc,
+    wasm_function_inst_t open, start, now, set_inputs, message, tick, resend, heartbeat, health, ready, bus, readers, apply, remove, synced, gc,
         compact, compact_step;
 } fn;
 
@@ -69,6 +70,17 @@ static void imp_relay_hold(wasm_exec_env_t e, int32_t relay, int32_t held)
     BENCH_EFFECT("hold %" PRId32 " %s", relay, held ? "on" : "off");
     io_hold(relay, held);
 }
+static void imp_rs485_send(wasm_exec_env_t e, const uint8_t *frame, int32_t n)
+{
+#ifdef BENCH
+    char hex[65] = "";
+    for (int i = 0; i < n && i < 32; i++) {
+        snprintf(hex + 2 * i, 3, "%02x", frame[i]);
+    }
+    BENCH_EFFECT("rs485 %s", hex);
+#endif
+    rs485_send(frame, n);
+}
 static void imp_publish(wasm_exec_env_t e, const char *subject, int32_t slen, const char *data, int32_t dlen,
                         int32_t event)
 {
@@ -103,6 +115,7 @@ static NativeSymbol natives[] = {
     {"relay_disarm", (void *)imp_relay_disarm, "(i)", NULL},
     {"relay_pulse", (void *)imp_relay_pulse, "(ii)", NULL},
     {"relay_hold", (void *)imp_relay_hold, "(ii)", NULL},
+    {"rs485_send", (void *)imp_rs485_send, "(*~)", NULL},
     {"publish", (void *)imp_publish, "(*~*~i)", NULL},
     {"subscribe", (void *)imp_subscribe, "(*~)", NULL},
     {"health_subject", (void *)imp_health_subject, "(*~)", NULL},
@@ -209,6 +222,8 @@ int core_open(void)
     fn.heartbeat = find("heartbeat");
     fn.health = find("health");
     fn.ready = find("ready");
+    fn.bus = find("bus");
+    fn.readers = find("readers");
     fn.apply = find("apply");
     fn.remove = find("remove");
     fn.synced = find("synced");
@@ -267,6 +282,22 @@ void core_tick(void) { call0(fn.tick); }
 void core_resend(void) { call0(fn.resend); }
 void core_heartbeat(void) { call0(fn.heartbeat); }
 bool core_ready(void) { return call0(fn.ready) != 0; }
+
+int core_bus(const uint8_t *data, size_t len)
+{
+    if (!copy_in((const char *)data, len, "", 0)) {
+        return 1000;
+    }
+    uint32_t argv[1] = {len};
+    return call(fn.bus, 1, argv);
+}
+
+int core_readers(int *online)
+{
+    int32_t n = call0(fn.readers);
+    *online = n >> 8;
+    return n & 0xff;
+}
 
 void core_health(bool connected, uint32_t reconnects, const char *url, const char *version)
 {

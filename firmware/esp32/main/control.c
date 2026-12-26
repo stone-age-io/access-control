@@ -10,6 +10,7 @@
 #include "bench.h"
 #include "clock.h"
 #include "core.h"
+#include "driver/uart.h"
 #include "esp_app_desc.h"
 #include "esp_log.h"
 #include "esp_system.h"
@@ -18,6 +19,7 @@
 #include "freertos/queue.h"
 #include "nats.h"
 #include "nvs.h"
+#include "rs485.h"
 #include "store.h"
 
 static const char *TAG = "control";
@@ -29,17 +31,24 @@ static const char *TAG = "control";
 #define HEARTBEAT_MS 15000
 #define CURRENT_MS (10 * 60 * 1000) // how often to note that the policy is current
 
-// Two queues, so that a flood of policy cannot push out a door that opens.
+// Separate queues, so that a flood of policy cannot push out a door that opens.
 #define INPUTS 32
 #define MESSAGES 16
 static QueueHandle_t inputs_queue;   // of uint8_t: the inputs, each time they change
 static QueueHandle_t messages_queue; // of nats_event_t *
-static QueueSetHandle_t queues;      // both, to wait on
+static QueueHandle_t rs485_queue;    // something came in from a card reader; NULL without a port
+static QueueSetHandle_t queues;      // all of them, to wait on
 static _Atomic(const char *) state = "STARTING";
+static atomic_int readers, readers_online;
 static char code[33]; // stays empty in the bench build
 
 const char *control_state(void) { return state; }
 const char *control_code(void) { return code; }
+int control_readers(int *online)
+{
+    *online = readers_online;
+    return readers;
+}
 
 void control_inputs(uint8_t inputs)
 {
@@ -129,6 +138,9 @@ static void on_time(void)
         core_heartbeat();
         next_heartbeat = uptime_ms() + HEARTBEAT_MS;
     }
+    int online;
+    readers = core_readers(&online);
+    readers_online = online;
     state = code[0] == 0       ? "NOT SET UP"
             : !clock_trusted() ? "WAITING FOR THE TIME"
             : !core_ready()    ? "NO POLICY YET"
@@ -144,8 +156,7 @@ static void *control(void *arg)
         return NULL;
     }
     uint8_t inputs;
-    xQueueSelectFromSet(queues, portMAX_DELAY); // nothing but inputs comes before nats_start
-    xQueueReceive(inputs_queue, &inputs, 0);    // the first: how things are now
+    xQueueReceive(inputs_queue, &inputs, portMAX_DELAY); // the first: how things are now
 
 #ifdef BENCH
     bench_run(); // returns when told to go on as normal, with the controller started
@@ -155,8 +166,7 @@ static void *control(void *arg)
     nats_open(code, location);
     core_start(code, location, app);
 #endif
-    while (xQueueSelectFromSet(queues, 0) != NULL) {
-        xQueueReceive(inputs_queue, &inputs, 0);
+    while (xQueueReceive(inputs_queue, &inputs, 0) == pdTRUE) {
     }
     set_now();
     core_set_inputs(inputs);
@@ -166,31 +176,43 @@ static void *control(void *arg)
     nats_start();
 
     int64_t next = uptime_ms() + TICK_MS, last_event = uptime_ms();
+    int64_t next_bus = 0; // when to see to the card readers, if nothing comes in from them
     int events = 0; // since the last collection
     bool compacting = false;
     for (;;) {
-        int64_t wait = compacting ? 10 : next - uptime_ms();
-        QueueSetMemberHandle_t from = xQueueSelectFromSet(queues, pdMS_TO_TICKS(wait > 0 ? wait : 0));
+        int64_t wait = compacting ? 10 : (next < next_bus ? next : next_bus) - uptime_ms();
+        // Rounded up to a whole tick, or the last few ms would be a busy loop.
+        TickType_t ticks = wait > 0 ? (wait + portTICK_PERIOD_MS - 1) / portTICK_PERIOD_MS : 0;
+        QueueSetMemberHandle_t from = xQueueSelectFromSet(queues, ticks);
         set_now();
-        if (from != NULL) {
-            nats_event_t *event;
-            if (from == inputs_queue) {
-                xQueueReceive(inputs_queue, &inputs, 0);
-                core_set_inputs(inputs);
-            } else {
-                xQueueReceive(messages_queue, &event, 0);
-                on_nats(event);
-                free(event);
-            }
-            events++;
-            last_event = uptime_ms();
+        bool happened = false; // something that a reader being polled is not
+        nats_event_t *event;
+        uart_event_t came_in;
+        // A queue can be empty: its input was the last one taken before the loop.
+        if (from == inputs_queue && xQueueReceive(inputs_queue, &inputs, 0) == pdTRUE) {
+            core_set_inputs(inputs);
+            happened = true;
+        } else if (from == messages_queue && xQueueReceive(messages_queue, &event, 0) == pdTRUE) {
+            on_nats(event);
+            free(event);
+            happened = true;
+        } else if (from != NULL && from == rs485_queue) {
+            xQueueReceive(rs485_queue, &came_in, 0);
+            next_bus = 0;
+        }
+        if (rs485_queue != NULL && uptime_ms() >= next_bus) {
+            static uint8_t buf[RS485_BUFFER];
+            int wait_bus = core_bus(buf, rs485_read(buf));
+            next_bus = uptime_ms() + wait_bus;
+            happened |= wait_bus == 0; // a card
         }
 #ifdef BENCH
-        if (bench_poll()) {
+        happened |= bench_poll();
+#endif
+        if (happened) {
             events++;
             last_event = uptime_ms();
         }
-#endif
         if (uptime_ms() >= next) {
             next += TICK_MS;
             core_tick();
@@ -216,13 +238,15 @@ void control_start(void)
 {
     inputs_queue = xQueueCreate(INPUTS, sizeof(uint8_t));
     messages_queue = xQueueCreate(MESSAGES, sizeof(nats_event_t *));
-    queues = xQueueCreateSet(INPUTS + MESSAGES);
+    queues = xQueueCreateSet(INPUTS + MESSAGES + RS485_EVENTS);
+    rs485_queue = rs485_start();
     pthread_attr_t attr;
     pthread_attr_init(&attr);
     pthread_attr_setstacksize(&attr, 32 * 1024);
     pthread_t thread; // WAMR needs a pthread
     if (inputs_queue == NULL || messages_queue == NULL || queues == NULL ||
         xQueueAddToSet(inputs_queue, queues) != pdPASS || xQueueAddToSet(messages_queue, queues) != pdPASS ||
+        (rs485_queue != NULL && xQueueAddToSet(rs485_queue, queues) != pdPASS) ||
         pthread_create(&thread, &attr, control, NULL) != 0) {
         ESP_LOGE(TAG, "no memory for the control thread");
         abort();

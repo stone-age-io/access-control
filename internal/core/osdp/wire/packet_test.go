@@ -110,8 +110,8 @@ func TestParseReplyNeedMore(t *testing.T) {
 	if !errors.Is(err, ErrNeedMore) {
 		t.Fatalf("err = %v, want ErrNeedMore", err)
 	}
-	if r != nil {
-		t.Errorf("reply = %+v, want nil", r)
+	if r.Code != 0 {
+		t.Errorf("reply = %+v, want none", r)
 	}
 	// The mark byte ahead of SOM may be discarded, but the SOM and what follows
 	// must be preserved for the next read.

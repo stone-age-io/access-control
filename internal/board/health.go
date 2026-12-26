@@ -40,7 +40,7 @@ func (b *Board) Health(conn report.NATSStatus, version string) []byte {
 		GeneratedAt: b.unix,
 		Identity: report.Identity{
 			Controller: b.cfg.Code, Location: b.cfg.Location, SubjectsApp: b.subj.App(),
-			Driver: "esp32", Model: "kincony-f8", Reader: "nats",
+			Driver: "esp32", Model: "kincony-f8", Reader: "both",
 			Uptime: b.since.Round(time.Second).String(),
 		},
 		Build:      report.Build{Revision: version},

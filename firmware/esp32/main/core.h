@@ -2,7 +2,7 @@
 // exports, one function each; module/main.go says what they do.
 //
 // Call it from one thread only, a pthread. What the controller wants done comes
-// back during a call: relays through io.h, files through store.h, and the rest
+// back during a call: relays through io.h, card readers through rs485.h, files through store.h, and the rest
 // through nats.h.
 //
 // If the module fails, nothing can be decided any more: every relay is locked
@@ -24,6 +24,14 @@ void core_now(int64_t unix_ms, int64_t since_ms);
 void core_set_inputs(uint8_t inputs);
 void core_message(const char *subject, size_t subject_len, const char *data, size_t data_len);
 void core_tick(void);
+
+// core_bus runs the card readers. data is what came in on RS485 since the last
+// call. It returns how many ms to wait for the next call, if nothing comes in; 0
+// means that a card was read.
+int core_bus(const uint8_t *data, size_t len);
+
+// core_readers returns how many card readers there are, and how many answer.
+int core_readers(int *online);
 void core_resend(void);
 
 // core_put and core_remove change one policy record. False if it was refused, or

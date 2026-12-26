@@ -47,7 +47,6 @@ esp_err_t screen_init(i2c_master_bus_handle_t bus)
         0xD9, 0xF1, 0xDB, 0x40, // precharge, VCOMH
         0xA4, 0xA6, // show RAM, not inverted
     };
-    static const uint8_t on[] = {0x00, 0xAF};
     i2c_device_config_t cfg = {
         .dev_addr_length = I2C_ADDR_BIT_LEN_7,
         .device_address = 0x3C,
@@ -60,7 +59,13 @@ esp_err_t screen_init(i2c_master_bus_handle_t bus)
     for (int i = 0; i < 8 && err == ESP_OK; i++) {
         err = screen_line(i, ""); // its RAM is noise at power on
     }
-    return err == ESP_OK ? i2c_master_transmit(screen, on, sizeof(on), TIMEOUT_MS) : err;
+    return err == ESP_OK ? screen_on(true) : err;
+}
+
+esp_err_t screen_on(bool on)
+{
+    uint8_t cmd[] = {0x00, on ? 0xAF : 0xAE};
+    return i2c_master_transmit(screen, cmd, sizeof(cmd), TIMEOUT_MS);
 }
 
 esp_err_t screen_line(int row, const char *s)

@@ -109,7 +109,7 @@ def doors(b):
     b.restart("wipe")
     b.play("start BOX1 hq")
     always = [{"days": [0, 1, 2, 3, 4, 5, 6], "start": "00:00", "end": "23:59"}]
-    here = {"type": "door", "location": "hq", "controller": "BOX1"}
+    here = {"type": "door", "location": "hq", "controller": "BOX1", "readerAddress": -1}
     put(b, "location", "hq", name="HQ", timezone="UTC")
     put(b, "sched", "always", windows=always)
     put(b, "portal", "front", posture="secure", pulseSeconds=2, lockRelay=1, **here)

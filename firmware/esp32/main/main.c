@@ -8,6 +8,7 @@
 
 #include "clock.h"
 #include "control.h"
+#include "driver/gpio.h"
 #include "driver/i2c_master.h"
 #include "esp_log.h"
 #include "esp_system.h"
@@ -23,6 +24,11 @@ static const char *TAG = "main";
 
 #define PIN_SDA 8
 #define PIN_SCL 18
+#define PIN_BUTTON 0 // the one marked Download; it only means that during a reset
+
+// The screen goes dark after a while, or its picture burns in. The button
+// lights it again.
+#define LIT_S (10 * 60)
 
 // show draws the status page. It returns at the first line that fails.
 static void show(void)
@@ -56,6 +62,10 @@ static void show(void)
         snprintf(l[6], sizeof(l[6]), "RELAYS  %s", o_on);
     } else {
         snprintf(l[5], sizeof(l[5]), "RELAY CHIP FAULT");
+    }
+    int online, readers = control_readers(&online);
+    if (readers > 0) {
+        snprintf(l[7], sizeof(l[7]), "READERS %d OF %d", online, readers);
     }
     for (int i = 0; i < 8; i++) {
         if (screen_line(i, l[i]) != ESP_OK) {
@@ -96,10 +106,24 @@ void app_main(void)
         ESP_LOGE(TAG, "no network: %s", esp_err_to_name(net));
     }
 
-    for (;;) {
-        if (screen == ESP_OK) {
+    if (screen != ESP_OK) {
+        return;
+    }
+    gpio_config_t button = {.pin_bit_mask = 1ULL << PIN_BUTTON, .mode = GPIO_MODE_INPUT, .pull_up_en = GPIO_PULLUP_ENABLE};
+    ESP_ERROR_CHECK(gpio_config(&button));
+    int lit = LIT_S * 10;
+    for (int n = 0;; n++) {
+        if (gpio_get_level(PIN_BUTTON) == 0) {
+            if (lit == 0) {
+                screen_on(true);
+            }
+            lit = LIT_S * 10;
+        } else if (lit > 0 && --lit == 0) {
+            screen_on(false);
+        }
+        if (lit > 0 && n % 10 == 0) {
             show();
         }
-        vTaskDelay(pdMS_TO_TICKS(1000));
+        vTaskDelay(pdMS_TO_TICKS(100));
     }
 }

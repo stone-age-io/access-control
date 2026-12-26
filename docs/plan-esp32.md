@@ -267,7 +267,7 @@ It is built in slices, each run on the board before the next:
    cable was in.
 2. **The controller** (built): the core and its store, arming, taps, commands,
    inputs, alarms, events and status, in one Go package (`internal/board`)
-   that runs in the module. The firmware does what it asks. A script of 94
+   that runs in the module. The firmware does what it asks. A script of 119
    calls (`internal/board/scenario.txt`) has the same effects in native Go, in
    the module on a PC, and on the F8.
    With it, **WiFi and setup** (built): `setup.py` writes the identity and the
@@ -292,16 +292,24 @@ It is built in slices, each run on the board before the next:
    with the server down, doors work, also after a restart, and the events come
    when it is back.
 
-   **A sync is slow:** 14 s for 2,022 records at every start, so about 5
-   minutes for 20,000 people. Until it is done the board decides on the policy
-   in flash, so a revocation made while it was off can take that long. Only 3 s
-   of the 14 are the board's: nats-esp32 reads its socket a byte at a time. Fix
-   that there first. If it is still too slow, keep the last revision and start
-   after it (below).
+   At every start the board reads the whole policy again: 4.4 s for 2,022
+   records after it connects (14 s before nats-esp32 3.0.1), so roughly 40 s for
+   20,000 people, which is not tested. Until then it decides on the policy in
+   flash, so a revocation made while it was off can take that long. If that is
+   too slow, keep the last revision and start after it (below).
 
    Still to do: TLS, which must come before a door (Phase 5), since card values
    cross the network.
-5. **OSDP readers**, then the screen's blanking.
+5. **OSDP readers** (built): `Board.Bus` runs the core's OSDP machine, and
+   `main/rs485.c` is the serial port. The board is always what the Linux
+   controller calls `reader: both`: a portal's `reader_address` says whether it
+   has a reader. A poll leaves no garbage, or the collector would stop every
+   door for a second every few minutes. On the F8, a stand-in reader on a second
+   serial port of the chip gave 24 cards of 24, each decided in about 45 ms, and
+   came back after a silence. **A real reader is still to be tried**, and with it
+   the RS485 transceiver, which must switch direction by itself.
+   With it, **the screen's blanking** (built): dark after 10 minutes, and the
+   Download button lights it. Nobody has looked at that yet.
 
 The ESP-IDF app around the core. Each piece turns hardware or network into
 events, or effects into hardware or network:
@@ -328,7 +336,7 @@ events, or effects into hardware or network:
   Proposed: the controller code, IP address, NATS up or down, whether policy is
   synced, cached or still loading, the time and whether it can be trusted, and
   any fault. It shows no credential value and no cardholder name: anyone who
-  opens the panel can read it. It blanks when idle, since an OLED burns in. A
+  opens the panel can read it. It goes dark after 10 minutes, since an OLED burns in. A
   missing or failed screen must never hold up a door.
 - **A trap:** lock every door, log it, and restart the board (built). Restarting
   all of it leaves nothing half done.
@@ -349,6 +357,14 @@ not checked yet:
 | SSD1306 screen, DS3231 clock, 24C02 EEPROM | 0x3C, 0x68, 0x50 |
 | W5500 | CLK 42, MOSI 43, MISO 44, CS 41, INT 2, RST 1 |
 | RS485 | RX 17, TX 16; no direction pin is listed |
+| Download button | GPIO0, as on every ESP32-S3 |
+
+Each relay also has a **manual switch**, which works without the firmware. By
+KinCony's forum it can only force the relay on, as a second switch beside the
+firmware's, and the firmware cannot see it: the screen and accessd show what the
+firmware asked for. So it opens a strike and keeps it open, through a lockdown
+too, and it keeps a maglock locked. It is no way out: that must cut the maglock's
+power. Put the board in a locked enclosure.
 
 GPIO43 and 44 are also ESP-IDF's default console UART. The shell must put its
 console on USB only, or it will fight the W5500.

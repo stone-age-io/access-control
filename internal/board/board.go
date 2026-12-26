@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"github.com/stone-age-io/access-control/internal/core"
+	"github.com/stone-age-io/access-control/internal/core/osdp"
+	"github.com/stone-age-io/access-control/internal/core/osdp/wire"
 	"github.com/stone-age-io/access-control/internal/policy"
 	"github.com/stone-age-io/access-control/internal/report"
 	"github.com/stone-age-io/access-control/internal/statuskv"
@@ -55,6 +57,8 @@ type Shell interface {
 	Disarm(relay int)
 	Pulse(relay, seconds int) // 0 seconds or less: the shell's default
 	Hold(relay int, held bool)
+
+	SendRS485(frame []byte) // only good during the call
 
 	Publish(subject string, data []byte)
 	PutStatus(key string, value []byte)
@@ -106,6 +110,8 @@ type Board struct {
 	auxIns  map[string]core.ArmedInput
 	areas   map[string]core.AreaShadow
 
+	bus     *osdp.Panel              // the card readers on RS485
+	readers map[int]string           // reader address -> portal
 	owner   [Relays + 1]string       // what a relay is armed for, "" for nothing
 	inputs  []input                  // the armed lines
 	bits    uint8                    // inputs as last reported, bit 0 for number 1
@@ -125,6 +131,8 @@ func New(cfg Config, m *core.Model, kept time.Time, sh Shell) *Board {
 		subj:    subjects.New(cfg.App),
 		p:       core.NewPortals(),
 		aux:     core.NewAux(),
+		bus:     osdp.NewPanel(),
+		readers: make(map[int]string),
 		portals: make(map[string]core.ArmedPortal),
 		outputs: make(map[string]int),
 		auxIns:  make(map[string]core.ArmedInput),
@@ -263,6 +271,7 @@ func (b *Board) reconcile() {
 	b.settle()
 
 	for code, armed := range b.portals {
+		b.armReader(code)
 		b.applyHold(code)
 		if b.p.NoEntry(code, b.at(), armed.DpsInput != 0) {
 			b.alarm(code, core.AlarmNoEntry)
@@ -337,11 +346,34 @@ func (b *Board) armPortal(s core.PortalStep) {
 		b.inputs = append(b.inputs, input{bind.RexInput, kindREX, code, bind.RexInvert})
 	}
 	b.portals[code] = core.ArmedFor(s.Portal, bind)
+	b.armReader(code)
+}
+
+// armReader polls the reader of an armed portal, if it has one. A portal whose
+// reader cannot be armed keeps its lock, for commands and taps over NATS.
+func (b *Board) armReader(portal string) {
+	addr, name := b.portals[portal].Addr, "the reader of "+portal
+	owner, taken := b.readers[addr]
+	switch {
+	case addr < 0 || owner == portal: // it has none, or it is armed
+	case addr > int(wire.MaxAddr):
+		b.fail(name, "there is no address "+strconv.Itoa(addr))
+	case taken:
+		b.fail(name, "address "+strconv.Itoa(addr)+" is already used by "+owner)
+	default:
+		b.readers[addr] = portal
+		b.bus.Arm(byte(addr))
+		delete(b.failing, name)
+	}
 }
 
 // disarmPortal lets a portal go. A posture override stays (see Portals.Forget).
 func (b *Board) disarmPortal(code string) {
 	b.release(b.portals[code].LockRelay)
+	if addr := b.portals[code].Addr; b.readers[addr] == code {
+		delete(b.readers, addr)
+		b.bus.Disarm(byte(addr))
+	}
 	b.dropInputs(code, kindDPS)
 	b.dropInputs(code, kindREX)
 	b.p.Forget(code)
@@ -485,6 +517,62 @@ func (b *Board) auxInput(code string, active bool) {
 	if _, ptype, _ := b.m.AuxInputMeta(code); b.timeKnown() || ptype == core.PointTamper24h {
 		b.intrusion(res.Area, code)
 	}
+}
+
+// --- card readers ---
+
+// Bus runs the card readers. data is what came in on RS485 since the last call,
+// if anything. Call it again when more comes in, or after the wait it returns.
+// A wait of 0 means that a card was read.
+func (b *Board) Bus(data []byte) time.Duration {
+	now := time.Unix(0, 0).Add(b.since) // the wall clock can jump
+	out := b.bus.Step(now, data)
+	if out.Send != nil {
+		b.sh.SendRS485(out.Send)
+	}
+	for _, n := range out.Notes {
+		if n.Level != osdp.Debug {
+			b.sh.Log("reader: " + n.Msg + noteArgs(n.Args))
+		}
+	}
+	for _, c := range out.Cards {
+		if portal, ok := b.readers[int(c.Addr)]; ok {
+			b.Tap(portal, c.Credential, subjects.SourceOSDP)
+		}
+	}
+	switch {
+	case len(out.Cards) > 0:
+		return 0
+	case out.Wake.IsZero(): // no reader is armed
+		return time.Second
+	}
+	return max(out.Wake.Sub(now), time.Millisecond)
+}
+
+// ReadersOnline returns how many card readers policy gives this board, and how
+// many of them answer.
+func (b *Board) ReadersOnline() (online, armed int) { return b.bus.Online() }
+
+func noteArgs(args []any) string {
+	s := ""
+	for i, a := range args {
+		if i%2 == 0 {
+			s += " "
+		} else {
+			s += "="
+		}
+		switch v := a.(type) {
+		case string:
+			s += v
+		case int:
+			s += strconv.Itoa(v)
+		case byte:
+			s += strconv.Itoa(int(v))
+		case error:
+			s += v.Error()
+		}
+	}
+	return s
 }
 
 // --- taps and commands ---

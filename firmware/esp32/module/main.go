@@ -317,6 +317,9 @@ func relayPulse(relay, seconds int32)
 //go:wasmimport env relay_hold
 func relayHold(relay, held int32)
 
+//go:wasmimport env rs485_send
+func rs485Send(frame unsafe.Pointer, n int32)
+
 // publish sends a message. event is 1 for one that ACC_EVENTS stores, which must
 // not be lost over an outage, nor stored twice.
 //
@@ -353,6 +356,10 @@ func (shell) Arm(relay int, maglock bool) bool { return relayArm(int32(relay), f
 func (shell) Disarm(relay int)                 { relayDisarm(int32(relay)) }
 func (shell) Pulse(relay, seconds int)         { relayPulse(int32(relay), int32(seconds)) }
 func (shell) Hold(relay int, held bool)        { relayHold(int32(relay), flag(held)) }
+
+func (shell) SendRS485(frame []byte) {
+	rs485Send(unsafe.Pointer(unsafe.SliceData(frame)), int32(len(frame)))
+}
 
 func (shell) Publish(subject string, data []byte) {
 	publish(unsafe.Pointer(unsafe.StringData(subject)), int32(len(subject)), unsafe.Pointer(unsafe.SliceData(data)), int32(len(data)), flag(subjects.IsEvent(subject)))
@@ -460,6 +467,30 @@ func message(subjectLen, dataLen uint32) {
 		return
 	}
 	ctl.Message(string(buf[:subjectLen]), buf[subjectLen:subjectLen+dataLen])
+}
+
+// bus runs the card readers. What came in on RS485 since the last call is in the
+// buffer, n bytes of it. The host calls it again when more comes in, or after the
+// milliseconds it returns; 0 means that a card was read.
+//
+//go:wasmexport bus
+func bus(n uint32) int32 {
+	if ctl == nil || n > uint32(len(buf)) {
+		return 1000
+	}
+	return int32(ctl.Bus(buf[:n]).Milliseconds())
+}
+
+// readers returns how many card readers the board has, plus 256 times how many of
+// them answer.
+//
+//go:wasmexport readers
+func readers() int32 {
+	if ctl == nil {
+		return 0
+	}
+	online, armed := ctl.ReadersOnline()
+	return int32(online<<8 | armed)
 }
 
 //go:wasmexport tick

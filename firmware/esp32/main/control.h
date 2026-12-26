@@ -30,6 +30,9 @@ void control_nats(nats_event_t *event);
 // control_state is one line for the screen.
 const char *control_state(void);
 
+// control_readers returns how many card readers there are, and how many answer.
+int control_readers(int *online);
+
 // control_code is this board's controller code, "" if it has none.
 const char *control_code(void);
 

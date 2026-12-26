@@ -1,6 +1,7 @@
 package board
 
 import (
+	"encoding/hex"
 	"flag"
 	"fmt"
 	"os"
@@ -46,6 +47,7 @@ func (p *player) Hold(relay int, held bool) {
 		p.add("hold %d off", relay)
 	}
 }
+func (p *player) SendRS485(frame []byte)              { p.add("rs485 %x", frame) }
 func (p *player) Publish(subject string, data []byte) { p.add("publish %s %s", subject, data) }
 func (p *player) PutStatus(key string, value []byte)  { p.add("status %s %s", key, value) }
 func (p *player) DeleteStatus(key string) bool        { p.add("status %s", key); return !p.offline }
@@ -92,6 +94,12 @@ func (p *player) play(t *testing.T, line string) []string {
 		p.b.Changed()
 	case "synced":
 		p.b.Synced()
+	case "bus":
+		data, err := hex.DecodeString(strings.Trim(a, "-"))
+		if err != nil {
+			t.Fatal(line, err)
+		}
+		p.b.Bus(data)
 	case "msg":
 		p.b.Message(a, []byte(b))
 	case "heartbeat":

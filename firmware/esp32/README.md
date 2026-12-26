@@ -5,9 +5,10 @@ for an ESP32-S3. The plan,
 and what is still to do, is Phase 4 of
 [plan-esp32.md](../../docs/plan-esp32.md#phase-4--the-board-shell).
 
-**It is not ready for a door.** The controller runs, gets its policy over NATS
-and keeps it in flash. But it has no card reader yet: a tap can only come over
-NATS. And it connects without TLS, so card values cross the network unencrypted.
+**It is not ready for a door.** The controller runs, gets its policy over NATS,
+keeps it in flash, and polls OSDP card readers. But no real reader has been tried
+on it, and it connects to NATS without TLS, so card values cross the network
+unencrypted.
 
 | File | What |
 |---|---|
@@ -17,6 +18,7 @@ NATS. And it connects without TLS, so card values cross the network unencrypted.
 | `main/store.c` | the policy's log, in LittleFS |
 | `main/io.c` | relays and inputs (PCF8575), with the [fail-safe rules](../../docs/hardware.md#fail-safe-behaviour) |
 | `main/nats.cpp` | the NATS connection: policy, commands, events, status, health |
+| `main/rs485.c` | the serial port for the card readers |
 | `main/clock.c` | the DS3231, and whether the time can be trusted |
 | `main/net.c` | WiFi or the wired port (W5500), DHCP and SNTP |
 | `setup.py` | gives a board its identity and network, over USB |
@@ -64,6 +66,14 @@ credentials are wrong or revoked. Its second line is the policy:
 | `POLICY OK, OFFLINE` | from flash, at most 72 hours old |
 | `NO POLICY YET` | none, or too old: every tap is denied |
 | `WAITING FOR THE TIME` | every tap is denied until the network brings it |
+
+The screen goes dark after 10 minutes. Press the Download button to light it.
+
+Card readers are OSDP, on the RS485 port, at 9600 baud and without Secure
+Channel. Give each its own address, and set it on its portal in the console. The
+last line of the screen says how many of them answer. A card is enrolled by the
+[hex of its bytes](../../docs/protocol.md), as on Linux; the board never shows or
+logs that value.
 
 The first time a board meets a policy bucket, it empties its store and restarts
 once.
