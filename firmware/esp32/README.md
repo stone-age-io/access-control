@@ -123,9 +123,10 @@ nats req acc.hq.cmd.ctrl.F8-1.update f8-1.2.3 --timeout 2m
 The answer says that it is installed, or why not. The board takes about 20 s, in
 which taps are slower (about 1 s), and then restarts, in which doors do not
 answer for a few seconds. Only firmware signed with your key is accepted. If the
-new firmware does not reach the NATS server within 10 minutes, the board goes
-back to the old one. An older version is installed as readily as a newer one, so
-give only trusted operators publish on `cmd.ctrl.*.update`.
+new firmware crashes before it reaches the NATS server, or does not reach it
+within 10 minutes, the board goes back to the old one. After that it stays. An
+older version is installed as readily as a newer one, so give only trusted
+operators publish on `cmd.ctrl.*.update`.
 
 A board from before the two app slots needs a cable once: flash it, then run
 `setup.py` again.

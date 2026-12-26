@@ -298,10 +298,24 @@ It is built in slices, each run on the board before the next:
    when it is back.
 
    At every start the board reads the whole policy again: 4.4 s for 2,022
-   records after it connects (14 s before nats-esp32 3.0.1), so roughly 40 s for
-   20,000 people, which is not tested. Until then it decides on the policy in
-   flash, so a revocation made while it was off can take that long. If that is
-   too slow, keep the last revision and start after it (below).
+   records after it connects (14 s before nats-esp32 3.0.1). Until then it
+   decides on the policy in flash, so a revocation made while it was off can take
+   that long. If that is too slow, keep the last revision and start after it
+   (below).
+
+   **20,000 people** (40,047 records, over WiFi and TLS), on the F8:
+
+   | | |
+   |---|---|
+   | First load, into an empty store | 4 min 26 s |
+   | Reading it all again after a restart | 1 min 55 s; 2 min 15 s with taps going |
+   | Opening the store at a start, when no tap is answered | 14 s |
+   | A tap on the board during that reading | 28 ms, 1 s when a collection falls on it |
+   | The same over NATS | 255 ms, 1.2 s at most |
+
+   All 702 taps during the reading after a restart were granted. A card revoked
+   while the board was off was refused once it was done, so **up to about two
+   minutes after it connects**.
 
    **TLS** (built): on for every server but one written as `nats://`. The
    certificate must be for that name, in date, and signed by the CA given at
@@ -422,7 +436,10 @@ later needs a USB reflash on site.
   that runs, and restarts into it. If that does not reach the server within 10
   minutes, or crashes, the one before it comes back. On the F8: an update takes
   18 s, an image with another key or one changed byte is refused, and firmware
-  that could not reach the server was rolled back. Taps over NATS took about 1 s
+  that could not reach the server was rolled back. Firmware that crashed at its
+  start was too: the old one was running again 0.8 s after the crash, and on NATS
+  17 s after the update. Firmware that crashes only after it has reached the
+  server is not rolled back. Taps over NATS took about 1 s
   meanwhile, 1.8 s at most, since flash and network share one task.
 - **Credentials from the platform** (built, with stone-esp32 0.3.3): the board
   signs in as its Thing over HTTPS, at its first start and whenever the NATS
