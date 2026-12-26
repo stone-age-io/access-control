@@ -117,6 +117,10 @@ static void on_nats(const nats_event_t *e)
     case NATS_HEALTH:
         core_health(nats_connected(), nats_reconnects(), nats_url(), esp_app_get_description()->version);
         break;
+    case NATS_UPDATED:
+        ESP_LOGW(TAG, "restarting into the new firmware");
+        store_sync();
+        esp_restart();
     case NATS_NEW_BUCKET:
         ESP_LOGW(TAG, "a policy bucket we do not know: emptying the store and restarting");
         store_wipe();

@@ -74,6 +74,7 @@ it.
 | `acc.{location}.evt.ctrl.{code}.state` | accessd → | core NATS → JetStream | `{"status","lastSeen","ts"}` |
 | `acc.{location}.heartbeat.ctrl.{code}` | ctrl → accessd | core NATS (**not** JetStream) | `{"code","location","ts"}` |
 | `acc.{location}.cmd.ctrl.{code}.health` | → ctrl, request/reply | core NATS (**not** JetStream) | any request body; the reply is the [health report](#controller-health) |
+| `acc.{location}.cmd.ctrl.{code}.update` | → ctrl (ESP32 board only), request/reply | core NATS (**not** JetStream) | the name of an object in the bucket `ACC_FIRMWARE`; the reply is a line of text ([updates](../firmware/esp32/README.md#update-a-board)) |
 
 \* → ctrl: the controller subscribes. ctrl →: the controller publishes.
 accessd →: accessd publishes. ↔: both (see fire under

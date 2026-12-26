@@ -13,7 +13,7 @@ import sys
 import tempfile
 
 # The nvs partition in partitions.csv.
-OFFSET, SIZE = "0x9000", "0x6000"
+OFFSET, SIZE = "0x11000", "0x8000"
 
 
 def write(port, settings):

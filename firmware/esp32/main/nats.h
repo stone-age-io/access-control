@@ -20,6 +20,7 @@ typedef enum {
     NATS_SYNCED,     // the policy is whole and current
     NATS_OFFLINE,    // the connection is gone
     NATS_HEALTH,     // answer with nats_health_reply
+    NATS_UPDATED,    // new firmware is installed: restart into it
     NATS_NEW_BUCKET, // the policy in the store is from another bucket: a says which one is there now
 } nats_kind_t;
 
@@ -30,13 +31,19 @@ typedef struct {
 } nats_event_t; // the receiver frees it
 
 // nats_open reads the server and credentials from NVS, namespace "acc": "nats" is
-// host[:port] and "creds" the text of a .creds file. Without a server, everything
+// tls://host:port, "creds" the text of a .creds file and "ca" a PEM certificate, or
+// nothing for a public one. Without a server, everything
 // here does nothing.
 void nats_open(const char *code, const char *location);
 
-// Call these two between nats_open and nats_start. They need no terminated strings.
+// Call these three between nats_open and nats_start. They need no terminated strings.
 void nats_subscribe(const char *subject, size_t len);
 void nats_health_subject(const char *subject, size_t len);
+void nats_update_subject(const char *subject, size_t len);
+
+// nats_trial gives new firmware some minutes to reach the server. Call it first of
+// all, so that firmware that gets nowhere is on trial too.
+void nats_trial(void);
 
 // nats_start connects, and keeps connecting.
 void nats_start(void);

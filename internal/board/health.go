@@ -27,6 +27,9 @@ func (b *Board) Heartbeat() {
 // HealthSubject is where health requests come.
 func (b *Board) HealthSubject() string { return b.subj.Health(b.cfg.Location, b.cfg.Code) }
 
+// UpdateSubject is where the order to install new firmware comes.
+func (b *Board) UpdateSubject() string { return b.subj.Update(b.cfg.Location, b.cfg.Code) }
+
 // remember keeps an alarm for the health report.
 func (b *Board) remember(portal, kind string) {
 	b.alarms = slices.Insert(b.alarms, 0, report.AlarmRecord{At: b.unix, Portal: portal, Kind: kind})

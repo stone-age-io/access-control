@@ -131,6 +131,8 @@ The spike's ESP-IDF app builds (3.7 MB image) but has **not run on a board**.
   Then, until SNTP gives the time, every tap is denied and maglocks stay
   locked: a schedule or a card's dates cannot be judged. SNTP sets the clock
   and clears the flag. Check whether the B8 has the same chip.
+- **`core.wasm` is updated inside the firmware image.** One file, one signature,
+  one thing to roll back.
 - **Parity leaves out the status page and Prometheus.** The board has service
   discovery and the health endpoint. Its screen does the status page's job, and
   it needs no web server.
@@ -141,7 +143,7 @@ The spike's ESP-IDF app builds (3.7 MB image) but has **not run on a board**.
 
 | Decision | Needed before | Options |
 |---|---|---|
-| **How `core.wasm` is updated.** | Phase 5 | Inside the firmware image; or as its own file, updated without new firmware. |
+| **Whether to burn the chip's fuses** for flash encryption and secure boot. It cannot be undone, and a lost key then ends USB repair too. | the first door | Burn them on boards for doors; or rely on the locked enclosure, as on Linux. |
 
 ## Phase 1 — the board run
 
@@ -307,8 +309,7 @@ It is built in slices, each run on the board before the next:
 
    nats-esp32 up to 3.0.1 has a hole here: the server asks for TLS in plain
    text, and whoever took that out got the card values and the login in the
-   clear. **The board needs the version after it**, and is still pinned to
-   3.0.1 until that is released.
+   clear. 3.0.2, which the board uses, closed it.
 5. **OSDP readers** (built): `Board.Bus` runs the core's OSDP machine, and
    `main/rs485.c` is the serial port. The board is always what the Linux
    controller calls `reader: both`: a portal's `reader_address` says whether it
@@ -410,11 +411,19 @@ Decide these before the first board is installed: changing the partition table
 later needs a USB reflash on site.
 
 - **TLS** to the NATS server: built, see Phase 4.
-- **Partitions:** two app slots for over-the-air updates, NVS, and the store.
+- **Partitions** (built): two app slots of 3 MB (the image is 2.2 MB), NVS, a
+  place for its keys, and 9.9 MB for the store. The table sits at `0x10000`, so
+  that a bootloader with secure boot still fits below it.
 - **Flash encryption and secure boot.** The store holds every credential value
   (on Linux the cache file is `0600`). NATS credentials and OSDP keys go in
   encrypted NVS.
-- **Updates:** firmware over the air; `core.wasm` per the open decision.
+- **Updates** (built): a request on `cmd.ctrl.{code}.update` names an object in
+  `ACC_FIRMWARE`. The board accepts only an image signed with the key of the one
+  that runs, and restarts into it. If that does not reach the server within 10
+  minutes, or crashes, the one before it comes back. On the F8: an update takes
+  18 s, an image with another key or one changed byte is refused, and firmware
+  that could not reach the server was rolled back. Taps over NATS took about 1 s
+  meanwhile, 1.8 s at most, since flash and network share one task.
 - **Credentials:** the platform keeps the NATS creds file current
   ([Credentials from the platform](configuration.md#21-credentials-from-the-platform)),
   so the board needs the same first-start flow.

@@ -341,6 +341,11 @@ func subscribe(subject unsafe.Pointer, n int32)
 //go:wasmimport env health_subject
 func healthSubject(subject unsafe.Pointer, n int32)
 
+// update_subject says where the order to install new firmware comes.
+//
+//go:wasmimport env update_subject
+func updateSubject(subject unsafe.Pointer, n int32)
+
 // health_reply is the answer to health, during that call.
 //
 //go:wasmimport env health_reply
@@ -406,6 +411,8 @@ func start(codeLen, locationLen, appLen uint32) int32 {
 	}
 	s := ctl.HealthSubject()
 	healthSubject(unsafe.Pointer(unsafe.StringData(s)), int32(len(s)))
+	s = ctl.UpdateSubject()
+	updateSubject(unsafe.Pointer(unsafe.StringData(s)), int32(len(s)))
 	return 0
 }
 

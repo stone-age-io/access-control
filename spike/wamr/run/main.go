@@ -177,6 +177,7 @@ func hostFile(rt wazero.Runtime) error {
 	}).Export("health_reply").
 		NewFunctionBuilder().WithFunc(func(s, n uint32) {}).Export("subscribe").
 		NewFunctionBuilder().WithFunc(func(s, n uint32) {}).Export("health_subject").
+		NewFunctionBuilder().WithFunc(func(s, n uint32) {}).Export("update_subject").
 		NewFunctionBuilder().WithFunc(func(_ context.Context, m api.Module, s, n uint32) {
 		effect("log %s", text(m, s, n))
 	}).Export("log").

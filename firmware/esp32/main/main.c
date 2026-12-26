@@ -94,6 +94,7 @@ void app_main(void)
     if (nvs != ESP_OK) {
         ESP_LOGE(TAG, "NVS: %s", esp_err_to_name(nvs));
     }
+    nats_trial();
     clock_start(bus);
     control_start();
     ESP_ERROR_CHECK(io_start(bus, control_inputs));

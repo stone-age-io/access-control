@@ -89,6 +89,7 @@ static void imp_publish(wasm_exec_env_t e, const char *subject, int32_t slen, co
 }
 static void imp_subscribe(wasm_exec_env_t e, const char *subject, int32_t n) { nats_subscribe(subject, n); }
 static void imp_health_subject(wasm_exec_env_t e, const char *subject, int32_t n) { nats_health_subject(subject, n); }
+static void imp_update_subject(wasm_exec_env_t e, const char *subject, int32_t n) { nats_update_subject(subject, n); }
 static void imp_health_reply(wasm_exec_env_t e, const char *data, int32_t n)
 {
     BENCH_EFFECT("health %.*s", (int)n, data);
@@ -119,6 +120,7 @@ static NativeSymbol natives[] = {
     {"publish", (void *)imp_publish, "(*~*~i)", NULL},
     {"subscribe", (void *)imp_subscribe, "(*~)", NULL},
     {"health_subject", (void *)imp_health_subject, "(*~)", NULL},
+    {"update_subject", (void *)imp_update_subject, "(*~)", NULL},
     {"health_reply", (void *)imp_health_reply, "(*~)", NULL},
     {"status_put", (void *)imp_status_put, "(*~*~)i", NULL},
     {"log", (void *)imp_log, "(*~)", NULL},

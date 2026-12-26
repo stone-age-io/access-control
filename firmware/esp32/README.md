@@ -23,6 +23,14 @@ on it, and what it keeps in flash is not encrypted (Phase 5).
 | `setup.py` | gives a board its identity and network, over USB |
 | `main/screen.c` | the SSD1306 screen |
 
+Make a signing key, once for all your boards. **Keep it safe and secret:** whoever
+has it can put firmware on every board, and without it a board can only be
+updated with a cable. Git ignores it.
+
+```powershell
+espsecure generate-signing-key --version 2 --scheme rsa3072 firmware/esp32/signing-key.pem
+```
+
 Build the module first (its script says what it needs), then the app from an
 ESP-IDF 6.0 shell:
 
@@ -84,6 +92,32 @@ logs that value.
 
 The first time a board meets a policy bucket, it empties its store and restarts
 once.
+
+## Update a board
+
+Put the new firmware in the bucket, and tell the board its name:
+
+```powershell
+nats object add ACC_FIRMWARE
+```
+
+```powershell
+nats object put ACC_FIRMWARE firmware/esp32/build/access_controller.bin --name f8-1.2.3
+```
+
+```powershell
+nats req acc.hq.cmd.ctrl.F8-1.update f8-1.2.3 --timeout 2m
+```
+
+The answer says that it is installed, or why not. The board takes about 20 s, in
+which taps are slower (about 1 s), and then restarts, in which doors do not
+answer for a few seconds. Only firmware signed with your key is accepted. If the
+new firmware does not reach the NATS server within 10 minutes, the board goes
+back to the old one. An older version is installed as readily as a newer one, so
+give only trusted operators publish on `cmd.ctrl.*.update`.
+
+A board from before the two app slots needs a cable once: flash it, then run
+`setup.py` again.
 
 ## Test it on a board
 

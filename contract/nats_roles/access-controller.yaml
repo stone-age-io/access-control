@@ -19,6 +19,10 @@ publish_permissions:
   - "$JS.API.CONSUMER.DELETE.KV_ACC_STATUS.>"
   - "$JS.API.DIRECT.GET.KV_ACC_STATUS.>"
   - "$JS.FC.KV_ACC_STATUS.>"
+  # Reading new firmware, which only the ESP32 board does.
+  - "$JS.API.DIRECT.GET.OBJ_ACC_FIRMWARE.$O.ACC_FIRMWARE.M.>"
+  - "$JS.API.CONSUMER.CREATE.OBJ_ACC_FIRMWARE.>"
+  - "$JS.API.CONSUMER.MSG.NEXT.OBJ_ACC_FIRMWARE.>"
 subscribe_permissions:
   - "acc.*.cmd.>"
   - "acc.*.tap.>"

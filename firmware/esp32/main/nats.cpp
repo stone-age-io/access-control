@@ -9,7 +9,12 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_random.h"
+#include "esp_ota_ops.h"
+#include "esp_timer.h"
+// What `nats object put` cuts firmware into. The client allows less by itself.
+#define NATS_OBJ_MAX_CHUNK (128 * 1024)
 #include "espidf_nats.h"
+#include "espidf_nats/ota.h"
 #include "espidf_nats/service.h"
 #include "nvs.h"
 
@@ -230,6 +235,77 @@ static const char *version(void)
     return sscanf(v, "%d.%d.%d", &major, &minor, &patch) == 3 ? v : "0.0.0-dev";
 }
 
+// ---- Updates --------------------------------------------------------------------
+
+#define FIRMWARE_BUCKET "ACC_FIRMWARE"
+#define TRIAL_MIN 10
+
+static std::string update_subject;
+static esp_timer_handle_t trial; // set while new firmware has not proved itself
+
+extern "C" void nats_update_subject(const char *subject, size_t len) { update_subject.assign(subject, len); }
+
+// on_update installs the firmware that the message names, from the bucket. Only an
+// image signed with the key of the firmware that is running is accepted. It tells
+// the sender, if they want to know, how it went.
+static void on_update(nats_msg_t m)
+{
+    static bool busy; // only the client's task comes here
+    std::string name(m.data, m.size), reply = m.reply != NULL ? m.reply : "";
+    auto say = [reply](const std::string &text) {
+        ESP_LOGW(TAG, "update: %s", text.c_str());
+        if (!reply.empty()) {
+            client->publish(reply.c_str(), text.c_str());
+        }
+    };
+    if (busy) {
+        say("busy with an update");
+        return;
+    }
+    if (name.empty()) {
+        say("which firmware? Send the name of an object in " FIRMWARE_BUCKET);
+        return;
+    }
+    busy = nats_ota_update(*client, FIRMWARE_BUCKET, name.c_str(),
+                           [say, name](nats_obj_result_t result, esp_err_t err, const char *why) {
+                               busy = false;
+                               if (result != NATS_OBJ_OK || err != ESP_OK) {
+                                   say("not installed: " + name + ": " + why);
+                                   return;
+                               }
+                               say("installed " + name + ", restarting");
+                               vTaskDelay(pdMS_TO_TICKS(500)); // for the answer to leave
+                               hand_over(NATS_UPDATED);
+                           });
+    if (!busy) {
+        say("not installed: " + name + ": " + client->last_error_string());
+    }
+}
+
+// New firmware is on trial until it reaches the server. If it cannot, a restart
+// brings back the firmware before it, and so does a crash.
+extern "C" void nats_trial(void)
+{
+    esp_ota_img_states_t state;
+    if (esp_ota_get_state_partition(esp_ota_get_running_partition(), &state) != ESP_OK ||
+        state != ESP_OTA_IMG_PENDING_VERIFY) {
+        return;
+    }
+    ESP_LOGW(TAG, "new firmware: it has %d minutes to reach the server", TRIAL_MIN);
+    esp_timer_create_args_t args = {};
+    args.callback = [](void *) { esp_restart(); };
+    ESP_ERROR_CHECK(esp_timer_create(&args, &trial));
+    ESP_ERROR_CHECK(esp_timer_start_once(trial, TRIAL_MIN * 60 * 1000000LL));
+}
+
+static void trial_passed(void)
+{
+    if (trial != NULL && esp_timer_stop(trial) == ESP_OK) {
+        esp_err_t err = esp_ota_mark_app_valid_cancel_rollback();
+        ESP_LOGW(TAG, "the new firmware works, and stays: %s", esp_err_to_name(err));
+    }
+}
+
 // ---- The connection --------------------------------------------------------------
 
 static std::string setting(nvs_handle_t h, const char *key)
@@ -288,6 +364,7 @@ extern "C" void nats_open(const char *code, const char *location)
         checked = false;
         connected = true;
         ESP_LOGI(TAG, "connected to %s", url.c_str());
+        trial_passed();
     };
     client->on_disconnect = [](nats_disconnect_reason_t, const char *text) {
         bool was = connected.exchange(false);
@@ -313,6 +390,7 @@ extern "C" void nats_start(void)
     if (!service->add_endpoint("health", on_health, health_subject.c_str(), "") || !service->start()) {
         ESP_LOGE(TAG, "no service discovery");
     }
+    client->subscribe(update_subject.c_str(), on_update);
     if (out == NULL || replies == NULL ||
         xTaskCreate(sender, "nats_out", 6144, NULL, CONTROL_PRIORITY, NULL) != pdPASS) {
         ESP_LOGE(TAG, "no memory");

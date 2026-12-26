@@ -228,6 +228,13 @@ func (s Subjects) Health(location, code string) string {
 	return s.command(location, CtrlType, code, "health")
 }
 
+// Update is the subject on which an ESP32 board is told to install new firmware:
+// {app}.{location}.cmd.ctrl.{code}.update. The Linux controller does not listen
+// to it.
+func (s Subjects) Update(location, code string) string {
+	return s.command(location, CtrlType, code, "update")
+}
+
 // EventsWildcards is the ACC_EVENTS stream's subject set and the audit consumer's
 // filter: the whole evt channel at every location, which takes in the
 // location-scoped fire input (4 tokens) and every portal, area and controller

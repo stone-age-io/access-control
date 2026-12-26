@@ -34,6 +34,7 @@ class Board:
             self.s.rts = level
             self.s.dtr = False
             time.sleep(0.2)
+        self.s.reset_input_buffer()  # it can hold the @ready of the start before
         self.wait("@ready")
 
     def lines(self, seconds):

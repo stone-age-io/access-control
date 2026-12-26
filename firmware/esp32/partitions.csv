@@ -1,7 +1,12 @@
-# 16 MB flash. The app gets 5 MB, which leaves room to split it in two for
-# updates later without moving the store: LittleFS, with the log of policy.
+# 16 MB flash. Two slots for the app, so that an update never touches the one that
+# runs, and the rest for the store: LittleFS, with the log of policy. A board in the
+# field cannot get another table without a cable, so there is room to grow, and a
+# place for the keys that would encrypt nvs.
 # Name,   Type, SubType,  Offset,   Size
-nvs,      data, nvs,      0x9000,   0x6000,
-phy_init, data, phy,      0xf000,   0x1000,
-factory,  app,  factory,  0x10000,  5M,
-store,    data, littlefs, 0x510000, 0xAF0000,
+nvs,      data, nvs,      0x11000,  0x8000,
+otadata,  data, ota,      0x19000,  0x2000,
+phy_init, data, phy,      0x1b000,  0x1000,
+nvs_keys, data, nvs_keys, 0x1c000,  0x1000,
+ota_0,    app,  ota_0,    0x20000,  3M,
+ota_1,    app,  ota_1,    0x320000, 3M,
+store,    data, littlefs, 0x620000, 0x9E0000,
