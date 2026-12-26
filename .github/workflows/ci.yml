@@ -18,7 +18,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, esp32-board-run]
   pull_request:
 
 permissions:
@@ -156,3 +156,32 @@ jobs:
       - name: The TinyGo build agrees with native Go
         working-directory: spike/wamr/run
         run: go run . -fixture ../fixture.txt -max-mb 8
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: core-wasm
+          path: firmware/esp32/core.wasm
+          retention-days: 1
+
+  # The whole firmware for the ESP32 board, around the module that has just passed.
+  # It is built and not kept: a board needs one signed with the owner's key, and the
+  # key here is made for this run only.
+  firmware:
+    needs: wasm-conformance
+    runs-on: ubuntu-latest
+    container: espressif/idf:v6.0.3
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: core-wasm
+          path: firmware/esp32
+
+      - name: Build
+        shell: bash
+        working-directory: firmware/esp32
+        run: |
+          . "$IDF_PATH/export.sh"
+          espsecure generate-signing-key --version 2 --scheme rsa3072 signing-key.pem
+          idf.py build
