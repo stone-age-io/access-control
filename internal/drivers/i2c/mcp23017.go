@@ -53,7 +53,8 @@ func getBit(b byte, bit int) bool { return b&(1<<uint(bit)) != 0 }
 //
 // The shadow starts at the chip's power-on state — every pin an input (IODIR
 // 0xFF), latches low, no pull-ups, no inversion — so an un-armed relay sits as a
-// high-impedance input, the fail-safe (de-energized) condition.
+// high-impedance input, the fail-safe (de-energized) condition. The backend then
+// sets the latch shadow to every relay off (see chipFor).
 type mcp23017 struct {
 	bus  Bus
 	addr uint16

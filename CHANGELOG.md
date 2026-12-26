@@ -20,6 +20,12 @@ record for that period, and this file starts where the versioned releases do.
 - **Seeded alarms carry their type.** The **Forced** and **Held** tiles of the
   Alarm Console read 0 beside the open demo alarms, and the rows did not say
   which kind they were.
+- **Pi5R8 relays were driven backwards.** The board's relays are active-low and
+  the profile said active-high, so a strike was powered (unlocked) at idle, a
+  maglock was unpowered (unlocked), and a grant locked the door. If you set
+  `lock_type` the wrong way round to make a Pi5R8 door work, set it to the real
+  lock type when you upgrade that controller. Aux outputs were inverted too.
+  Thanks to Jason Camp for the bench report.
 
 ## [0.8.0] - 2026-12-25
 

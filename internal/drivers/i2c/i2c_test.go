@@ -187,7 +187,7 @@ func TestArmConfiguresAndEnergizes(t *testing.T) {
 	if f.get(0x20, regIODIRB)&0x01 != 0 {
 		t.Errorf("relay pin not configured as output")
 	}
-	if f.get(0x20, regOLATB)&0x01 != 0 {
+	if f.get(0x20, regOLATB)&0x01 == 0 {
 		t.Errorf("relay energized immediately after arm (want de-energized)")
 	}
 	if f.get(0x20, regGPPUA)&0x03 != 0x03 {
@@ -200,13 +200,13 @@ func TestArmConfiguresAndEnergizes(t *testing.T) {
 	if err := lock.Pulse(1); err != nil {
 		t.Fatalf("Pulse: %v", err)
 	}
-	if f.get(0x20, regOLATB)&0x01 == 0 {
+	if f.get(0x20, regOLATB)&0x01 != 0 {
 		t.Errorf("relay not energized after Pulse")
 	}
 	if err := lock.SetHeld(true); err != nil {
 		t.Fatalf("SetHeld: %v", err)
 	}
-	if f.get(0x20, regOLATB)&0x01 == 0 {
+	if f.get(0x20, regOLATB)&0x01 != 0 {
 		t.Errorf("relay not energized while held")
 	}
 }
@@ -219,11 +219,11 @@ func TestDisarmFailSafe(t *testing.T) {
 
 	lock, _ := h.Arm("d1", drivers.PortalIO{LockRelay: 1, DpsInput: 1, RexInput: 2})
 	_ = lock.SetHeld(true)
-	if f.get(0x20, regOLATB)&0x01 == 0 {
+	if f.get(0x20, regOLATB)&0x01 != 0 {
 		t.Fatal("precondition: relay should be energized")
 	}
 	h.Disarm("d1")
-	if f.get(0x20, regOLATB)&0x01 != 0 {
+	if f.get(0x20, regOLATB)&0x01 == 0 {
 		t.Errorf("relay not de-energized after Disarm")
 	}
 	if f.get(0x20, regIODIRB)&0x01 == 0 {
@@ -299,13 +299,13 @@ func TestCloseDeenergizes(t *testing.T) {
 
 	lock, _ := h.Arm("d1", drivers.PortalIO{LockRelay: 1})
 	_ = lock.SetHeld(true)
-	if f.get(0x20, regOLATB)&0x01 == 0 {
+	if f.get(0x20, regOLATB)&0x01 != 0 {
 		t.Fatal("precondition: relay energized")
 	}
 	if err := h.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
-	if f.get(0x20, regOLATB)&0x01 != 0 {
+	if f.get(0x20, regOLATB)&0x01 == 0 {
 		t.Errorf("relay not de-energized after Close")
 	}
 	if !f.closed {
@@ -347,7 +347,7 @@ func TestArmMaglockEnergizesIdle(t *testing.T) {
 	h := newHardware(p, f, logger.NewNopLogger())
 	defer h.Close()
 
-	lock, err := h.Arm("d1", drivers.PortalIO{LockRelay: 1, Maglock: true}) // relay1 = pin8 (port B bit0), active-high
+	lock, err := h.Arm("d1", drivers.PortalIO{LockRelay: 1, Maglock: true}) // relay1 = pin8 (port B bit0), active-low
 	if err != nil {
 		t.Fatalf("Arm: %v", err)
 	}
@@ -357,20 +357,53 @@ func TestArmMaglockEnergizesIdle(t *testing.T) {
 	if f.get(0x20, regIODIRB)&0x01 != 0 {
 		t.Errorf("relay pin not configured as output")
 	}
-	if f.get(0x20, regOLATB)&0x01 == 0 {
+	if f.get(0x20, regOLATB)&0x01 != 0 {
 		t.Errorf("maglock relay de-energized after arm (want energized: locked)")
 	}
 
 	if err := lock.SetHeld(true); err != nil {
 		t.Fatalf("SetHeld: %v", err)
 	}
-	if f.get(0x20, regOLATB)&0x01 != 0 {
+	if f.get(0x20, regOLATB)&0x01 == 0 {
 		t.Errorf("maglock relay still energized while held open")
 	}
 	if err := lock.SetHeld(false); err != nil {
 		t.Fatalf("SetHeld: %v", err)
 	}
-	if f.get(0x20, regOLATB)&0x01 == 0 {
+	if f.get(0x20, regOLATB)&0x01 != 0 {
 		t.Errorf("maglock relay not re-energized when the hold was released")
 	}
+}
+
+// The chip keeps its registers across a process or OS restart, so its relay pins
+// can still be outputs when a new process arms the first relay. No write may
+// energize a relay that nobody asked for.
+func TestArmAfterRestartEnergizesNothing(t *testing.T) {
+	p, _ := hardware.ProfileFor("kincony-pi5r8")
+	f := newFakeBus()
+	f.setPins(0x20, regIODIRB, 0x00) // all relay pins still outputs
+	f.setPins(0x20, regOLATB, 0xFF)  // all relays off
+	h := newHardware(p, relayWatch{f, t}, logger.NewNopLogger())
+	defer h.Close()
+
+	for relay := 1; relay <= 8; relay++ {
+		if _, err := h.ArmOutput(string(rune('0'+relay)), relay); err != nil {
+			t.Fatalf("ArmOutput %d: %v", relay, err)
+		}
+	}
+}
+
+// relayWatch fails the test on any write that leaves a relay energized: an output
+// pin whose latch is low.
+type relayWatch struct {
+	*fakeBus
+	t *testing.T
+}
+
+func (w relayWatch) WriteReg(addr uint16, reg, val byte) error {
+	err := w.fakeBus.WriteReg(addr, reg, val)
+	if on := ^w.get(addr, regIODIRB) & ^w.get(addr, regOLATB); on != 0 {
+		w.t.Errorf("write %#02x = %#02x energized relays %#02x", reg, val, on)
+	}
+	return err
 }

@@ -16,7 +16,7 @@ The design rationale for the driver layer is in the repo's `CLAUDE.md`.
 | Board | Model string | Transport | Relays | Inputs | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | KinCony Server-Mini (Pi CM4) | `kincony-server-mini` | native GPIO char device | 8 | 8 | pin map verified; polarity bench-item |
-| KinCony Pi5R8 (Pi CM5) | `kincony-pi5r8` | MCP23017 over I2C | 8 | 8 | topology from KinCony flow; polarity + 2nd expander bench-items |
+| KinCony Pi5R8 (Pi CM5) | `kincony-pi5r8` | MCP23017 over I2C | 8 | 8 | pin map and polarity from KinCony config; relays 1–2 and IN1 bench-tested |
 
 Both run on Linux edge hardware only. Each supports three reader options: a
 simulated NATS reader (the default), a real OSDP reader on the board's RS485
@@ -59,9 +59,10 @@ binary nor the config differs per board.
 
 Polarity is encoded per line in the profile, not in config:
 
-- **Relays are active-high.** A logical "energize" drives the line or latch
-  high (relay ON). The line boots and returns to low (de-energized), except a
-  maglock's lock relay, which `lock_type` inverts (below).
+- **Relays are active-high on the Server-Mini and active-low on the Pi5R8.** A
+  logical "energize" (relay ON) drives the line high on the first and clears the
+  latch bit on the second. The driver arms and releases a relay de-energized,
+  except a maglock's lock relay, which `lock_type` inverts (below).
 - **Inputs are active-low with pull-up.** The isolated input asserts by pulling
   to GND, and an open contact reads inactive. The driver enables a pull-up and
   treats the low state as "active" (GPIO `AsActiveLow`; MCP23017 `IPOL`).
@@ -208,18 +209,28 @@ on Port B:
 | Logical | Label | MCP23017 pin | Port |
 | :--- | :--- | :--- | :--- |
 | input 1–8 | IN1–IN8 | 0–7 | A (pull-up, active-low) |
-| relay 1–8 | OUT1–OUT8 | 8–15 | B (active-high) |
+| relay 1–8 | OUT1–OUT8 | 8–15 | B (active-low) |
 
 So relay *N* = pin `7+N` and input *N* = pin `N-1`. Relays that share Port B's
 output latch are written through a cached shadow register, so driving one
 relay never disturbs the others.
 
-The topology (chip, address, bus, port split) comes from KinCony's reference
-Node-RED flow. Two items to confirm on the bench:
+The topology (chip, address, bus, port split) and the relay polarity come from
+KinCony's published configuration, which inverts all eight outputs. A
+[bench report](https://github.com/stone-age-io/access-control/issues/22) on one
+board agrees for relays 1 and 2 and IN1, and found no expander at `0x22`, an
+address that KinCony's Node-RED flow names but wires to nothing.
 
-- Relay **polarity** (assumed active-high).
-- A **second MCP23017 at `0x22`** that appears in the flow but is wired to
-  nothing. It is likely an expansion variant; only `0x20` is modelled.
+Before you wire one:
+
+- **Feed +12 V to the digital input COM terminal.** A contact then closes the
+  input to supply negative. In the bench report, IN1 read nothing with COM
+  unconnected.
+- **Avoid IN8 for a door contact, REX or fire input until you have tested it.**
+  It is on GPA7, which the MCP23017 datasheet calls output-only, although
+  KinCony uses it as an input.
+- **A CM5 Lite that does not boot from microSD** may have DIP switch 3 on. The
+  bench unit came that way, and booted with it off.
 
 Other devices on the same bus (the driver claims only `0x20`): an ADS1115 ADC
 at `0x48` and an SSD1306 OLED at `0x3C`. Serial ports:
@@ -365,18 +376,17 @@ selection in `cmd/access-controller/main.go`.
 Before you trust a board in production, confirm on the bench:
 
 - **Relay polarity.** Energizing a logical relay closes the strike circuit
-  (both boards assume active-high). For a maglock portal
-  (`lock_type: maglock`), confirm the idle state holds the door locked and a
-  grant drops it.
+  (the Server-Mini profile assumes active-high; the Pi5R8 is active-low). For a
+  maglock portal (`lock_type: maglock`), confirm the idle state holds the door
+  locked and a grant drops it.
 - **Input polarity and contact sense.** With the default `dps_contact: nc`, a
   shut door reads "closed". A REX press reads active with `rex_contact: no`.
   If the site is wired the other way, set the field; do not rewire.
 - **Fire input.** Asserting the panel contact publishes `evt.fire` for the
   location (and suppresses alarms if `fai_suppress` is set). Clearing it
   publishes the clear.
-- **Pi5R8 only.** Whether the `0x22` second expander exists and carries any
-  I/O, and whether the ~50 ms poll latency is acceptable for REX and forced
-  detection.
+- **Pi5R8 only.** Relays 3–8 and IN2–IN8, IN8 above all, and whether the ~50 ms
+  poll latency is acceptable for REX and forced detection.
 - **OSDP.** The RS485 direction, credential format and secure-channel items in
   [§6](#osdp-bench-items).
 - **Physical state.** Each "verify on the bench" cell in

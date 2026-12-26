@@ -160,7 +160,7 @@ func Models() []string {
 const rpiChip = "gpiochip0"
 
 func gpioRelay(offset int) LineSpec {
-	// KinCony relays are driven active-high (GPIO high energizes the relay).
+	// Active-high (GPIO high energizes the relay). The Pi5R8 is the other way.
 	return LineSpec{Backend: BackendGPIO, Chip: rpiChip, Offset: offset, ActiveLow: false}
 }
 
@@ -202,17 +202,17 @@ var registry = map[string]Profile{
 	// KinCony Pi5R8 (Raspberry Pi CM5): all 16 relay/input lines are on a single
 	// MCP23017 I2C expander at 0x20 on bus 1 (/dev/i2c-1), per KinCony's reference
 	// Node-RED flow. Inputs IN1..8 are Port A (pins 0-7), pulled up and active-low
-	// (contact to GND); relays OUT1..8 are Port B (pins 8-15). Relay polarity
-	// (assumed active-high) and a possible second expander at 0x22 (present but
-	// unused in the reference flow) are bench items to confirm on the board.
+	// (contact to GND); relays OUT1..8 are Port B (pins 8-15), also active-low: a 0
+	// in the latch energizes the relay. KinCony's published Home Assistant config
+	// inverts all eight outputs, and a bench test of relay 2 agrees (issue #22).
 	"kincony-pi5r8": {
 		Model: "kincony-pi5r8",
 		// OUT1..8 = MCP23017 @0x20 port B, pins 8..15
 		relays: map[int]LineSpec{
-			1: i2cLine(1, 0x20, 8, false), 2: i2cLine(1, 0x20, 9, false),
-			3: i2cLine(1, 0x20, 10, false), 4: i2cLine(1, 0x20, 11, false),
-			5: i2cLine(1, 0x20, 12, false), 6: i2cLine(1, 0x20, 13, false),
-			7: i2cLine(1, 0x20, 14, false), 8: i2cLine(1, 0x20, 15, false),
+			1: i2cLine(1, 0x20, 8, true), 2: i2cLine(1, 0x20, 9, true),
+			3: i2cLine(1, 0x20, 10, true), 4: i2cLine(1, 0x20, 11, true),
+			5: i2cLine(1, 0x20, 12, true), 6: i2cLine(1, 0x20, 13, true),
+			7: i2cLine(1, 0x20, 14, true), 8: i2cLine(1, 0x20, 15, true),
 		},
 		// IN1..8 = MCP23017 @0x20 port A, pins 0..7
 		inputs: map[int]LineSpec{

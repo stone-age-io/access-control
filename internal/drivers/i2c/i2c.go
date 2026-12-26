@@ -206,10 +206,21 @@ func profileBus(p hardware.Profile) (int, error) {
 func (h *Hardware) Inputs() <-chan drivers.InputEvent { return h.ch }
 
 // chipFor returns the chip at addr, creating it on first use. Caller holds h.mu.
+//
+// The new chip's latch shadow starts with every relay off. The chip keeps its
+// registers when only the process or the OS restarts, so its relay pins can still
+// be outputs, and arming one relay writes the whole port: a shadow of zeros would
+// energize every other active-low relay until the direction write that follows.
 func (h *Hardware) chipFor(addr uint16) *mcp23017 {
 	c, ok := h.chips[addr]
 	if !ok {
 		c = newChip(h.bus, addr)
+		for i := 1; i <= h.profile.RelayCount(); i++ {
+			if s, ok := h.profile.Relay(i); ok && uint16(s.Addr) == addr {
+				port, bit := portBit(s.Pin)
+				setBit(&c.olat[port], bit, s.ActiveLow)
+			}
+		}
 		h.chips[addr] = c
 	}
 	return c

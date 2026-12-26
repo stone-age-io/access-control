@@ -58,17 +58,17 @@ func TestUnknownModel(t *testing.T) {
 }
 
 // The Pi5R8 maps all I/O to a single MCP23017 at 0x20 on bus 1: inputs on Port A
-// (pins 0-7, active-low), relays on Port B (pins 8-15, active-high).
+// (pins 0-7, active-low), relays on Port B (pins 8-15, active-low).
 func TestPi5R8Mapping(t *testing.T) {
 	p, ok := ProfileFor("kincony-pi5r8")
 	if !ok {
 		t.Fatal("kincony-pi5r8 profile not registered")
 	}
-	// Relays: logical 1..8 -> Port B pins 8..15, active-high.
+	// Relays: logical 1..8 -> Port B pins 8..15, active-low.
 	for idx, wantPin := range map[int]int{1: 8, 4: 11, 8: 15} {
 		s, ok := p.Relay(idx)
-		if !ok || s.Backend != BackendI2C || s.Bus != 1 || s.Addr != 0x20 || s.Pin != wantPin || s.ActiveLow {
-			t.Errorf("relay %d = %+v (ok=%v), want bus 1 addr 0x20 pin %d active-high", idx, s, ok, wantPin)
+		if !ok || s.Backend != BackendI2C || s.Bus != 1 || s.Addr != 0x20 || s.Pin != wantPin || !s.ActiveLow {
+			t.Errorf("relay %d = %+v (ok=%v), want bus 1 addr 0x20 pin %d active-low", idx, s, ok, wantPin)
 		}
 	}
 	// Inputs: logical 1..8 -> Port A pins 0..7, active-low.
