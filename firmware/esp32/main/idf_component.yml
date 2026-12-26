@@ -6,3 +6,6 @@ dependencies:
   nats-esp32:
     git: https://github.com/stone-age-io/nats-esp32.git
     version: "v3.0.2"
+  stone-esp32:
+    git: https://github.com/stone-age-io/stone-esp32.git
+    version: "v0.3.3"

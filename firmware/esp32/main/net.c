@@ -187,6 +187,12 @@ esp_err_t net_start(void (*on_time)(void))
     return ssid[0] ? start_wifi(password) : start_wired();
 }
 
+bool net_up(void)
+{
+    esp_netif_ip_info_t ip;
+    return link_up && esp_netif_get_ip_info(netif, &ip) == ESP_OK && ip.ip.addr != 0;
+}
+
 void net_state(char *buf, size_t size)
 {
     esp_netif_ip_info_t ip;

@@ -32,7 +32,8 @@ typedef struct {
 
 // nats_open reads the server and credentials from NVS, namespace "acc": "nats" is
 // tls://host:port, "creds" the text of a .creds file and "ca" a PEM certificate, or
-// nothing for a public one. Without a server, everything
+// nothing for a public one. "platform", "identity" and "password" get the login from
+// the platform instead of "creds". Without a server, everything
 // here does nothing.
 void nats_open(const char *code, const char *location);
 

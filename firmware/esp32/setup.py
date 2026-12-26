@@ -63,9 +63,14 @@ def main():
     settings["nats"] = ask("NATS server, as tls://host:port (nats:// is NOT encrypted)", 128, 1)
     while not settings["nats"].startswith(("tls://", "nats://")):
         settings["nats"] = ask("  start it with tls:// or nats://", 128, 1)
-    if settings["nats"].startswith("tls://"):
-        settings["ca"] = ask_file("CA certificate, a .pem file (empty: the server has a public one)")
-    settings["creds"] = ask_file("NATS .creds file (empty: none)")
+    settings["platform"] = ask("Stone-Age platform to get the NATS login from, https://... (empty: a .creds file)", 128)
+    if settings["platform"]:
+        settings["identity"] = ask("The Thing's email", 128, 1)
+        settings["password"] = ask("The Thing's password (not shown)", 128, 1, getpass.getpass)
+    else:
+        settings["creds"] = ask_file("NATS .creds file (empty: none)")
+    if settings["platform"] or settings["nats"].startswith("tls://"):
+        settings["ca"] = ask_file("CA certificate, a .pem file (empty: the servers have public ones)")
     write(sys.argv[1], settings)
     print("Done. The board has restarted with these settings.")
 

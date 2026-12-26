@@ -3,7 +3,9 @@
 #include <atomic>
 #include <string>
 
+#include "clock.h"
 #include "control.h"
+#include "net.h"
 #include "esp_app_desc.h"
 #include "esp_crt_bundle.h"
 #include "esp_heap_caps.h"
@@ -17,6 +19,7 @@
 #include "espidf_nats/ota.h"
 #include "espidf_nats/service.h"
 #include "nvs.h"
+#include "stone_esp32.h"
 
 static const char *TAG = "nats";
 
@@ -162,11 +165,56 @@ extern "C" bool nats_status(const char *key, size_t key_len, const char *value, 
            enqueue(STATUS_SUBJECT, key, key_len, value, len, false, len == 0 ? "NATS/1.0\r\nKV-Operation: DEL\r\n\r\n" : "");
 }
 
+// ---- Our login, from the platform ------------------------------------------------
+
+static StonePlatform platform; // without a url, the login is the .creds that setup.py wrote
+static std::string creds, our_code;
+static std::atomic<bool> no_login; // the platform gave none, last time we asked
+
+// sign_in gets our NATS login from the platform, and keeps it for the next start. It
+// takes some seconds.
+static void sign_in(void)
+{
+    StoneConfig got;
+    got.code = our_code; // it must be this Thing's
+    const char *why = "";
+    no_login = !stone_platform_bootstrap(platform, &got, &why);
+    if (no_login) {
+        ESP_LOGE(TAG, "no login from the platform: %s", why);
+        return;
+    }
+    if (got.creds == creds) {
+        return;
+    }
+    if (!client->set_creds(got.creds.c_str())) {
+        ESP_LOGE(TAG, "the platform's login is no .creds file");
+        return;
+    }
+    ESP_LOGI(TAG, "a new login from the platform");
+    bool first = creds.empty();
+    creds = got.creds;
+    nvs_handle_t h;
+    ESP_ERROR_CHECK(nvs_open("acc", NVS_READWRITE, &h));
+    ESP_ERROR_CHECK(nvs_set_str(h, "creds", creds.c_str()));
+    ESP_ERROR_CHECK(nvs_commit(h));
+    nvs_close(h);
+    if (first) {
+        client->connect(0);
+    }
+}
+
 // The sender. Sending can take ten seconds when a connection dies.
 static void sender(void *arg)
 {
-    TickType_t asked = 0;
+    TickType_t asked = 0, signed_in = 0;
     for (;;) {
+        // We have no login, or it was revoked or has expired: ask for another.
+        if (!platform.url.empty() && !connected && net_up() && clock_trusted() &&
+            (creds.empty() || client->last_error() == NATS_ERR_AUTH_FAILED) &&
+            (signed_in == 0 || xTaskGetTickCount() - signed_in > pdMS_TO_TICKS(30000))) {
+            sign_in();
+            signed_in = xTaskGetTickCount();
+        }
         if (connected && !checked && xTaskGetTickCount() - asked > pdMS_TO_TICKS(3000)) {
             asked = xTaskGetTickCount();
             check_bucket();
@@ -326,7 +374,13 @@ extern "C" void nats_open(const char *code, const char *location)
     if (nvs_open("acc", NVS_READONLY, &h) != ESP_OK) {
         return;
     }
-    std::string server = setting(h, "nats"), creds = setting(h, "creds"), ca = setting(h, "ca");
+    std::string server = setting(h, "nats"), ca = setting(h, "ca");
+    creds = setting(h, "creds");
+    platform.url = setting(h, "platform");
+    platform.identity = setting(h, "identity");
+    platform.password = setting(h, "password");
+    platform.ca = ca;
+    our_code = code;
     bucket = setting(h, "bucket");
     nvs_close(h);
     if (server.empty() || code[0] == 0) {
@@ -392,11 +446,13 @@ extern "C" void nats_start(void)
     }
     client->subscribe(update_subject.c_str(), on_update);
     if (out == NULL || replies == NULL ||
-        xTaskCreate(sender, "nats_out", 6144, NULL, CONTROL_PRIORITY, NULL) != pdPASS) {
+        xTaskCreate(sender, "nats_out", 10240, NULL, CONTROL_PRIORITY, NULL) != pdPASS) {
         ESP_LOGE(TAG, "no memory");
         abort();
     }
-    client->connect(0);
+    if (platform.url.empty() || !creds.empty()) { // or sign_in connects
+        client->connect(0);
+    }
 }
 
 extern "C" bool nats_connected(void) { return connected; }
@@ -410,6 +466,9 @@ extern "C" const char *nats_state(void)
     }
     if (connected) {
         return "NATS CONNECTED";
+    }
+    if (no_login) {
+        return "NO PLATFORM LOGIN";
     }
     switch (client->last_error()) {
     case NATS_ERR_AUTH_FAILED: return "NATS REFUSES US";

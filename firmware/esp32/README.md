@@ -7,7 +7,7 @@ and what is still to do, is Phase 4 of
 
 **It is not ready for a door.** The controller runs, gets its policy over NATS,
 keeps it in flash, and polls OSDP card readers. But no real reader has been tried
-on it, and what it keeps in flash is not encrypted (Phase 5).
+on it. What it keeps in flash is not encrypted, so it needs a locked enclosure.
 
 | File | What |
 |---|---|
@@ -25,7 +25,8 @@ on it, and what it keeps in flash is not encrypted (Phase 5).
 
 Make a signing key, once for all your boards. **Keep it safe and secret:** whoever
 has it can put firmware on every board, and without it a board can only be
-updated with a cable. Git ignores it.
+updated with a cable. Keep a copy off this PC, in a password manager for
+example. Git ignores it.
 
 ```powershell
 espsecure generate-signing-key --version 2 --scheme rsa3072 firmware/esp32/signing-key.pem
@@ -49,9 +50,15 @@ python firmware/esp32/setup.py COM5
 ```
 
 It asks for the controller code, the location, the WiFi network and its
-password, and the NATS server and its `.creds` file (the role is
-[`access-controller`](../../contract/nats_roles/access-controller.yaml)). Leave the network empty to use the cable: a board uses one or the
-other, never both.
+password, the NATS server, and its login there (the role is
+[`access-controller`](../../contract/nats_roles/access-controller.yaml)). Leave the
+network empty to use the cable: a board uses one or the other, never both.
+
+The login comes from the Stone-Age platform: give its `https://` address, and the
+email and password of the board's Thing, whose code must be the controller code.
+The board then gets its own login, and a new one when the old one is revoked.
+Without a platform, give a `.creds` file. If you give a CA file, the platform
+and the NATS server must both be signed by it.
 
 Write the server as `tls://host:port`. Its certificate must be for that host, in
 date, and signed by a public CA or by the one whose `.pem` file you give. With
@@ -67,13 +74,17 @@ the number of a
 
 Prefer the cable for a door. Anyone nearby can jam WiFi; the door keeps working
 from the policy in flash, but a revoked card or a lockdown does not arrive until
-the network is back. The password and the NATS
-credentials are not encrypted in flash yet (Phase 5).
+the network is back. The passwords and the NATS login are not encrypted in
+flash: if a board is stolen, revoke it on the platform and change the WiFi
+password.
 
 The screen's fifth line is the NATS connection. `NATS REFUSES US` means the
 credentials are wrong or revoked. `NATS TLS FAILED` means the server's certificate
 is not good (see above), or that it has no TLS. The board checks its dates too,
-so it cannot connect before it knows the time. The second line is the policy:
+so it cannot connect before it knows the time. `NO PLATFORM LOGIN` means the
+platform gave no login: it could not be reached, the email or password is wrong,
+or the Thing has another code. The board asks again every 30 s, and
+`idf.py monitor` shows the reason. The second line is the policy:
 
 | | |
 |---|---|

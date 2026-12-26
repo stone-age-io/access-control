@@ -139,11 +139,11 @@ The spike's ESP-IDF app builds (3.7 MB image) but has **not run on a board**.
 - **The firmware lives here**, in [`firmware/esp32`](../firmware/esp32), so
   the core and the shell change in one commit.
 
-## Decisions still open
-
-| Decision | Needed before | Options |
-|---|---|---|
-| **Whether to burn the chip's fuses** for flash encryption and secure boot. It cannot be undone, and a lost key then ends USB repair too. | the first door | Burn them on boards for doors; or rely on the locked enclosure, as on Linux. |
+- **No flash encryption and no secure boot.** Both burn fuses in the chip, which
+  cannot be undone, and a lost key then ends USB repair too. The board relies on
+  its locked enclosure, as the Linux controller does. Whoever takes a board can
+  read its card values and logins, and whoever has a cable can flash it: revoke a
+  stolen board on the platform, and change the WiFi password.
 
 ## Phase 1 — the board run
 
@@ -414,9 +414,6 @@ later needs a USB reflash on site.
 - **Partitions** (built): two app slots of 3 MB (the image is 2.2 MB), NVS, a
   place for its keys, and 9.9 MB for the store. The table sits at `0x10000`, so
   that a bootloader with secure boot still fits below it.
-- **Flash encryption and secure boot.** The store holds every credential value
-  (on Linux the cache file is `0600`). NATS credentials and OSDP keys go in
-  encrypted NVS.
 - **Updates** (built): a request on `cmd.ctrl.{code}.update` names an object in
   `ACC_FIRMWARE`. The board accepts only an image signed with the key of the one
   that runs, and restarts into it. If that does not reach the server within 10
@@ -424,9 +421,14 @@ later needs a USB reflash on site.
   18 s, an image with another key or one changed byte is refused, and firmware
   that could not reach the server was rolled back. Taps over NATS took about 1 s
   meanwhile, 1.8 s at most, since flash and network share one task.
-- **Credentials:** the platform keeps the NATS creds file current
-  ([Credentials from the platform](configuration.md#21-credentials-from-the-platform)),
-  so the board needs the same first-start flow.
+- **Credentials from the platform** (built, with stone-esp32 0.3.3): the board
+  signs in as its Thing over HTTPS, at its first start and whenever the NATS
+  server refuses its login. The platform's key and a device-held key both work.
+  It keeps the login, so a restart does not need the platform. Unlike
+  [on Linux](configuration.md#21-credentials-from-the-platform) it keeps the
+  Thing's password too, and does not poll. On the F8: connected 6 s after a first
+  start, and 3 s after its key was revoked, with a new key. A wrong password or
+  another Thing's login is refused.
 
 ## Phase 6 — field test
 
