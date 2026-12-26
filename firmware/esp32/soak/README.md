@@ -19,5 +19,5 @@ is that host, port 4222; everything else talks to the real server.
 A health line in the log is: uptime in seconds, free RAM, the lowest it has been,
 free PSRAM, reconnects. Free RAM that keeps going down is a leak.
 
-The daily update installs the object `f8` from the bucket `ACC_FIRMWARE`, which
+That update installs the object `f8` from the bucket `ACC_FIRMWARE`, which
 should be the firmware that the board already runs.

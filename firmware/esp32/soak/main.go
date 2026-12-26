@@ -8,8 +8,9 @@
 //   - cuts the board off every hour or two, for 10 seconds to 2 hours: refused, or
 //     silent, as when a router loses its mind;
 //   - revokes a card and gives it back, every hour and during the longer outages;
-//   - restarts the board once a day, by installing its own firmware again;
-//   - asks for its health every minute.
+//   - asks for its health every minute;
+//   - on SIGHUP, cuts it off twice and installs its own firmware again. Not by
+//     itself: that restarts the board, which would hide a slow leak.
 //
 // It logs to stdout, and keeps the score in summary.txt. "soak seed" fills an
 // empty accessd first.
@@ -409,7 +410,6 @@ func (s *soak) connected() bool {
 func (s *soak) trouble() {
 	toggle := time.Now().Add(20 * time.Minute)
 	cut := time.Now().Add(30 * time.Minute)
-	update := time.Now().Add(24 * time.Hour)
 	lengths := []time.Duration{10 * time.Second, time.Minute, 5 * time.Minute, 30 * time.Minute, 10 * time.Second, time.Minute, 5 * time.Minute, 2 * time.Hour}
 	modes := []string{"refused", "silent"}
 	asked := make(chan os.Signal, 1)
@@ -428,9 +428,6 @@ func (s *soak) trouble() {
 			s.toggle()
 			toggle = now.Add(time.Hour)
 		case !s.connected():
-		case now.After(update):
-			s.update()
-			update = now.Add(24 * time.Hour)
 		case now.After(cut):
 			s.cut(modes[(n+n/len(lengths))%2], lengths[n%len(lengths)])
 			n++
