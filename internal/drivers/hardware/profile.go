@@ -5,12 +5,15 @@
 // model. Boards differ only by this data, so adding one is adding a Profile, not
 // new driver code.
 //
-// Two physical backends are modelled. The KinCony Server-Mini (Raspberry Pi CM4)
+// Two physical backends are driven from here. The KinCony Server-Mini (Raspberry Pi CM4)
 // wires relays and inputs to CM4 GPIO directly, so its lines are BackendGPIO
 // (gpiochip + offset), driven by internal/drivers/gpio. The Pi5R8 (Raspberry Pi
 // CM5) addresses I/O through an MCP23017 I2C expander, so its lines are
 // BackendI2C (bus + addr + pin), driven by internal/drivers/i2c. The controller
 // picks the matching backend from Profile.Transport().
+//
+// The KinCony F8 (ESP32-S3) is here for the console only: its firmware
+// (firmware/esp32) drives its lines itself, and access-controller refuses it.
 package hardware
 
 import "fmt"
@@ -24,6 +27,9 @@ const (
 	// BackendI2C is an I2C GPIO-expander pin (bus + addr + pin), e.g. an MCP23017.
 	// Driven by internal/drivers/i2c.
 	BackendI2C Backend = "i2c"
+	// BackendESP32 is a line that the ESP32 board's own firmware drives. No driver
+	// here can.
+	BackendESP32 Backend = "esp32"
 )
 
 // LineSpec describes one physical line — a relay output or a digital input.
@@ -52,6 +58,8 @@ type LineSpec struct {
 // address and pin (with the MCP23017 port) for an I2C line.
 func (s LineSpec) Label() string {
 	switch s.Backend {
+	case BackendESP32:
+		return fmt.Sprintf("PCF 0x%02X P%d", s.Addr, s.Pin)
 	case BackendI2C:
 		port := "A"
 		if s.Pin >= 8 {
@@ -170,6 +178,15 @@ func gpioInput(offset int) LineSpec {
 	return LineSpec{Backend: BackendGPIO, Chip: rpiChip, Offset: offset, ActiveLow: true}
 }
 
+// f8Lines are eight pins in a row on the F8's PCF8575, active-low both ways.
+func f8Lines(first int) map[int]LineSpec {
+	lines := make(map[int]LineSpec, 8)
+	for i := range 8 {
+		lines[i+1] = LineSpec{Backend: BackendESP32, Addr: 0x24, Pin: first + i, ActiveLow: true}
+	}
+	return lines
+}
+
 func i2cLine(bus, addr, pin int, activeLow bool) LineSpec {
 	return LineSpec{Backend: BackendI2C, Bus: bus, Addr: addr, Pin: pin, ActiveLow: activeLow}
 }
@@ -224,4 +241,9 @@ var registry = map[string]Profile{
 		// RS485 on the CM5 UART2 (GPIO4/5), exposed as /dev/ttyAMA2.
 		serial: SerialPort{Device: "/dev/ttyAMA2", Baud: 9600},
 	},
+
+	// KinCony F8 (ESP32-S3): IN1..8 are P0..P7 of a PCF8575 at 0x24, and OUT1..8
+	// are P8..P15, as firmware/esp32/main/io.c drives them. No serial: its RS485
+	// port is no Linux device.
+	"kincony-f8": {Model: "kincony-f8", inputs: f8Lines(0), relays: f8Lines(8)},
 }

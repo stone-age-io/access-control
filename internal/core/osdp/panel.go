@@ -69,7 +69,7 @@ type Note struct {
 
 // Output is what the caller must do after a Step.
 type Output struct {
-	Send  []byte     // a frame to put on the bus now, or nil
+	Send  []byte     // a frame to put on the bus now, or nil; good until the next Step
 	Wake  time.Time  // call Step again by then, even if no bytes arrive; zero: no PD is armed
 	Cards []CardRead // cards presented
 	Notes []Note     // lines to log
@@ -124,6 +124,8 @@ type Panel struct {
 	sentAt   time.Time
 	deadline time.Time
 	rx       []byte // bytes received for it, not yet parsed into a reply
+
+	tx []byte // the frame last sent; reused, since a bus is polled all day
 }
 
 // NewPanel returns a machine with no PDs armed and the default timing.
@@ -164,6 +166,16 @@ func (p *Panel) Disarm(addr byte) bool {
 // reading the bus.
 func (p *Panel) Waiting() bool { return p.waiting != nil }
 
+// Online returns how many PDs are armed, and how many of them answer.
+func (p *Panel) Online() (online, armed int) {
+	for _, d := range p.pds {
+		if d.state == stateOnline {
+			online++
+		}
+	}
+	return online, len(p.pds)
+}
+
 // Step advances the machine. data is what arrived on the bus since the last
 // call (nil if nothing did); bytes that arrive with no command in flight are
 // dropped. Step finishes the exchange in flight if its reply arrived or its
@@ -171,12 +183,12 @@ func (p *Panel) Waiting() bool { return p.waiting != nil }
 func (p *Panel) Step(now time.Time, data []byte) Output {
 	var out Output
 	if p.waiting != nil {
-		reply := p.take(data)
+		reply, ok := p.take(data)
 		switch {
-		case reply != nil:
+		case ok:
 			p.finish(now, reply, nil, &out)
 		case !now.Before(p.deadline):
-			p.finish(now, nil, errTimeout, &out)
+			p.finish(now, wire.Reply{}, errTimeout, &out)
 		default:
 			out.Wake = p.deadline
 			return out
@@ -192,7 +204,7 @@ func (p *Panel) Step(now time.Time, data []byte) Output {
 func (p *Panel) Fail(now time.Time, err error) Output {
 	out := Output{Wake: now}
 	if p.waiting != nil {
-		p.finish(now, nil, err, &out)
+		p.finish(now, wire.Reply{}, err, &out)
 	}
 	return out
 }
@@ -222,7 +234,8 @@ func (p *Panel) start(now time.Time, out *Output) {
 	p.sentAt = now
 	p.deadline = now.Add(p.Timing.Response)
 	p.rx = p.rx[:0]
-	out.Send = wire.BuildCommand(next.addr, byte(p.txSeq), p.cmd, nil)
+	p.tx = wire.AppendCommand(p.tx[:0], next.addr, byte(p.txSeq), p.cmd, nil)
+	out.Send = p.tx
 	out.Wake = p.deadline
 }
 
@@ -265,33 +278,31 @@ func (p *Panel) nextDue() time.Time {
 }
 
 // take adds data to what the exchange in flight has received and returns its
-// reply, once one has arrived. Packets that are not this PD's replies (our own
+// reply, once one has arrived (it is good until the next exchange starts). Packets that are not this PD's replies (our own
 // TX echo on a half-duplex bus, or a foreign device) are skipped, as are
 // packets that fail to parse.
-func (p *Panel) take(data []byte) *wire.Reply {
+func (p *Panel) take(data []byte) (wire.Reply, bool) {
 	p.rx = append(p.rx, data...)
 	for len(p.rx) > 0 {
 		reply, consumed, err := wire.ParseReply(p.rx)
-		if consumed > 0 {
-			p.rx = p.rx[consumed:]
+		if err == nil && reply.IsReply && reply.Address == p.waiting.addr {
+			return reply, true
 		}
-		switch {
-		case errors.Is(err, wire.ErrNeedMore):
-			return nil // wait for more bytes
-		case err != nil:
-			// A hard framing error (CRC, length, secure): consumed is past it.
-			if consumed == 0 {
-				p.rx = p.rx[:0] // safety: avoid a spin on a zero-consume error
-			}
-		case reply.IsReply && reply.Address == p.waiting.addr:
-			return reply
+		if err != nil && !errors.Is(err, wire.ErrNeedMore) && consumed == 0 {
+			consumed = len(p.rx) // safety: avoid a spin on a zero-consume error
 		}
+		p.rx = p.rx[:copy(p.rx, p.rx[consumed:])]
+		if errors.Is(err, wire.ErrNeedMore) {
+			break // wait for more bytes
+		}
+		// Anything else is past: a foreign packet, or a hard framing error (CRC,
+		// length, secure).
 	}
-	return nil
+	return wire.Reply{}, false
 }
 
 // finish ends the exchange in flight with its reply or its error.
-func (p *Panel) finish(now time.Time, reply *wire.Reply, err error, out *Output) {
+func (p *Panel) finish(now time.Time, reply wire.Reply, err error, out *Output) {
 	d := p.waiting
 	p.waiting = nil
 	if d.state == stateOnline {
@@ -311,7 +322,7 @@ func (p *Panel) finish(now time.Time, reply *wire.Reply, err error, out *Output)
 // about the reply code in INIT/CAPDET (any valid reply moves the link forward,
 // since v1 does not use PD id/capabilities), but honours a sequence-number NAK
 // (re-init the link) per libosdp.
-func (p *Panel) handleReply(d *pd, r *wire.Reply, now time.Time, out *Output) {
+func (p *Panel) handleReply(d *pd, r wire.Reply, now time.Time, out *Output) {
 	if r.Code == wire.ReplyNAK {
 		if len(r.Data) > 0 && r.Data[0] == wire.NAKSeqNum {
 			note(out, Warn, "PD reported sequence-number NAK; re-initialising link", "addr", d.addr)

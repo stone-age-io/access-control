@@ -1,6 +1,10 @@
 package core
 
-import "time"
+import (
+	"slices"
+	"strings"
+	"time"
+)
 
 // Aux point types (aux_input.point_type) the rules act on. Any other value,
 // "monitor" or empty, is observe-only.
@@ -201,6 +205,7 @@ func (a *Aux) Inputs() []Point {
 	for code, in := range a.inputs {
 		out = append(out, Point{Code: code, Location: in.location, On: in.active})
 	}
+	sortPoints(out)
 	return out
 }
 
@@ -210,6 +215,7 @@ func (a *Aux) Outputs() []Point {
 	for code, o := range a.outputs {
 		out = append(out, Point{Code: code, Location: o.location, On: o.energized})
 	}
+	sortPoints(out)
 	return out
 }
 
@@ -237,4 +243,8 @@ func (m *Model) AreaLocation(area, fallback string) string {
 		return a.Location
 	}
 	return fallback
+}
+
+func sortPoints(p []Point) {
+	slices.SortFunc(p, func(a, b Point) int { return strings.Compare(a.Code, b.Code) })
 }

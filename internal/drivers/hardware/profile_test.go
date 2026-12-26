@@ -80,10 +80,10 @@ func TestPi5R8Mapping(t *testing.T) {
 	}
 }
 
-// Both shipping models expose 8 relays + 8 inputs; the counts back the UI's index
+// Every model exposes 8 relays + 8 inputs; the counts back the UI's index
 // pickers (valid range 1..count).
 func TestLineCounts(t *testing.T) {
-	for _, m := range []string{"kincony-server-mini", "kincony-pi5r8"} {
+	for _, m := range Models() {
 		p, _ := ProfileFor(m)
 		if p.RelayCount() != 8 || p.InputCount() != 8 {
 			t.Errorf("%s = %d relays / %d inputs, want 8/8", m, p.RelayCount(), p.InputCount())
@@ -102,6 +102,10 @@ func TestLineLabel(t *testing.T) {
 	if s, _ := ip.Input(1); s.Label() != "MCP 0x20 pin 0 (port A)" {
 		t.Errorf("pi5r8 input 1 label = %q, want %q", s.Label(), "MCP 0x20 pin 0 (port A)")
 	}
+	f8, _ := ProfileFor("kincony-f8")
+	if s, _ := f8.Relay(1); s.Label() != "PCF 0x24 P8" {
+		t.Errorf("f8 relay 1 label = %q, want %q", s.Label(), "PCF 0x24 P8")
+	}
 	if s, _ := ip.Relay(1); s.Label() != "MCP 0x20 pin 8 (port B)" {
 		t.Errorf("pi5r8 relay 1 label = %q, want %q", s.Label(), "MCP 0x20 pin 8 (port B)")
 	}
@@ -114,5 +118,9 @@ func TestTransport(t *testing.T) {
 	}
 	if p, _ := ProfileFor("kincony-pi5r8"); p.Transport() != BackendI2C {
 		t.Errorf("pi5r8 transport = %q, want i2c", p.Transport())
+	}
+	// access-controller refuses a model by this.
+	if p, _ := ProfileFor("kincony-f8"); p.Transport() != BackendESP32 {
+		t.Errorf("f8 transport = %q, want esp32", p.Transport())
 	}
 }

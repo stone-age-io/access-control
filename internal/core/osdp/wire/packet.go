@@ -26,7 +26,7 @@ type Reply struct {
 	IsReply bool
 	Seq     byte
 	Code    Code
-	Data    []byte // payload between the code byte and the trailing check value
+	Data    []byte // payload between the code byte and the trailing check value; it points into the buffer parsed
 	CRC     bool   // true if checked with CRC-16, false if 1-byte checksum
 }
 
@@ -36,21 +36,26 @@ type Reply struct {
 // a command); seq is the caller-managed sequence number (0..3); the CP always
 // sends CRC. addr may be AddrBroadcast (0x7F) to address every PD.
 func BuildCommand(addr, seq byte, code Code, data []byte) []byte {
-	return build(addr&AddrMask, seq, code, data)
+	return AppendCommand(nil, addr, seq, code, data)
+}
+
+// AppendCommand is BuildCommand into a buffer the caller has: it appends the
+// frame to dst.
+func AppendCommand(dst []byte, addr, seq byte, code Code, data []byte) []byte {
+	return build(dst, addr&AddrMask, seq, code, data)
 }
 
 // BuildReply frames one PD→CP reply: identical to BuildCommand but with the
 // address reply bit set. It is the symmetric counterpart used by test PD
 // simulators and any future bench harness (the runtime CP never sends replies).
 func BuildReply(addr, seq byte, code Code, data []byte) []byte {
-	return build(addr&AddrMask|ReplyFlag, seq, code, data)
+	return build(nil, addr&AddrMask|ReplyFlag, seq, code, data)
 }
 
-func build(addrByte, seq byte, code Code, data []byte) []byte {
+func build(out []byte, addrByte, seq byte, code Code, data []byte) []byte {
 	control := (seq & CtrlSeqMask) | CtrlCRC
 	total := headerLen + 1 + len(data) + 2 // header + code + data + CRC
 
-	out := make([]byte, 0, 1+total)
 	out = append(out, Mark)
 	pktStart := len(out)
 	out = append(out,
@@ -70,11 +75,11 @@ func build(addrByte, seq byte, code Code, data []byte) []byte {
 
 // ParseReply scans buf for the next complete PD reply. It returns the decoded
 // reply, the number of leading bytes the caller should discard from buf, and an
-// error. On ErrNeedMore the reply is nil and consumed covers only junk/idle bytes
+// error. On ErrNeedMore the reply is empty and consumed covers only junk/idle bytes
 // ahead of a partial packet (so the partial packet is preserved for the next
-// read). On a hard error the reply is nil and consumed advances past the bad
+// read). On a hard error the reply is empty and consumed advances past the bad
 // framing so the caller can resync. On success consumed covers the whole packet.
-func ParseReply(buf []byte) (reply *Reply, consumed int, err error) {
+func ParseReply(buf []byte) (reply Reply, consumed int, err error) {
 	// Find the start-of-message, skipping mark bytes and any line noise.
 	som := -1
 	for i, b := range buf {
@@ -84,12 +89,12 @@ func ParseReply(buf []byte) (reply *Reply, consumed int, err error) {
 		}
 	}
 	if som < 0 {
-		return nil, len(buf), ErrNeedMore // no packet in view; drop the lot
+		return reply, len(buf), ErrNeedMore // no packet in view; drop the lot
 	}
 
 	p := buf[som:]
 	if len(p) < headerLen {
-		return nil, som, ErrNeedMore // header not fully arrived yet
+		return reply, som, ErrNeedMore // header not fully arrived yet
 	}
 
 	total := int(p[2]) | int(p[3])<<8
@@ -99,38 +104,36 @@ func ParseReply(buf []byte) (reply *Reply, consumed int, err error) {
 		checkLen = 2
 	}
 	if total < headerLen+1+checkLen || total > maxPacket {
-		return nil, som + 1, ErrBadLength // false SOM or corrupt length; step past it
+		return reply, som + 1, ErrBadLength // false SOM or corrupt length; step past it
 	}
 	if len(p) < total {
-		return nil, som, ErrNeedMore // body still arriving
+		return reply, som, ErrNeedMore // body still arriving
 	}
 
 	// Verify the trailing check value over the framed packet.
 	if control&CtrlCRC != 0 {
 		got := uint16(p[total-2]) | uint16(p[total-1])<<8
 		if got != crc16(p[:total-2]) {
-			return nil, som + 1, ErrCRC
+			return reply, som + 1, ErrCRC
 		}
 	} else {
 		if p[total-1] != checksum(p[:total-1]) {
-			return nil, som + 1, ErrCRC
+			return reply, som + 1, ErrCRC
 		}
 	}
 
 	if control&CtrlSCB != 0 {
 		// A secure-channel block sits between the control byte and the code; we
 		// don't decrypt in v1, so consume and reject rather than mis-parse.
-		return nil, som + total, ErrSecureUnsupported
+		return reply, som + total, ErrSecureUnsupported
 	}
 
-	data := make([]byte, total-checkLen-(headerLen+1))
-	copy(data, p[headerLen+1:total-checkLen])
-	reply = &Reply{
+	reply = Reply{
 		Address: p[1] & AddrMask,
 		IsReply: p[1]&ReplyFlag != 0,
 		Seq:     control & CtrlSeqMask,
 		Code:    Code(p[headerLen]),
-		Data:    data,
+		Data:    p[headerLen+1 : total-checkLen],
 		CRC:     control&CtrlCRC != 0,
 	}
 	return reply, som + total, nil

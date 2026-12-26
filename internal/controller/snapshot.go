@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/stone-age-io/access-control/internal/core"
+	"github.com/stone-age-io/access-control/internal/report"
 )
 
 // recentRingSize is how many recent decisions and alarms the runtime retains for
@@ -12,27 +13,12 @@ import (
 // audit log (JetStream is the system of record for events).
 const recentRingSize = 50
 
-// DecisionRecord is one recent credential decision, retained for the diagnostics
-// page so a field tech can tap a card and see exactly how it resolved. The
-// credential value is kept verbatim — confirming the decoded card number is the
-// point of the view.
-type DecisionRecord struct {
-	At     time.Time `json:"at"`
-	Portal string    `json:"portal"`
-	Cred   string    `json:"cred"`
-	User   string    `json:"user"`
-	Allow  bool      `json:"allow"`
-	Reason string    `json:"reason"`
-}
-
-// AlarmRecord is one recent emitted alarm (forced/held/held_clear/no_entry, or an
-// area intrusion), retained
-// for the diagnostics page so door wiring can be verified during install.
-type AlarmRecord struct {
-	At     time.Time `json:"at"`
-	Portal string    `json:"portal"`
-	Kind   string    `json:"kind"`
-}
+// Parts of the health report, shared with the ESP32 board.
+type (
+	DecisionRecord = report.DecisionRecord
+	AlarmRecord    = report.AlarmRecord
+	AuxLive        = report.AuxLive
+)
 
 // PortalLive is the runtime's live view of one driven portal, as shown on the
 // diagnostics page. It carries only values — never the door monitor's timer or a
@@ -44,15 +30,6 @@ type PortalLive struct {
 	Held     bool   `json:"held"`     // held-open alarm currently active
 	Override string `json:"override"` // active runtime posture override ("" = none)
 	AuthOpen bool   `json:"authOpen"` // a grant/REX authorized-open window is currently open
-}
-
-// AuxLive is the runtime's live view of one aux point. Energized applies to
-// outputs, Active to inputs.
-type AuxLive struct {
-	Code      string `json:"code"`
-	Location  string `json:"location"`
-	Energized bool   `json:"energized"`
-	Active    bool   `json:"active"`
 }
 
 // RuntimeSnapshot is a read-only copy of the runtime's live state at an instant,

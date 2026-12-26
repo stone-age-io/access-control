@@ -1,0 +1,50 @@
+# KinCony F8: ESP32-S3-WROOM-1U N16R8 (16 MB flash, 8 MB octal PSRAM)
+CONFIG_IDF_TARGET="esp32s3"
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+# Room for a bootloader with secure boot, which does not fit below the default.
+CONFIG_PARTITION_TABLE_OFFSET=0x10000
+
+# Updates over NATS. The image must be signed with the key of the one that is
+# running, and one that does not reach the server is rolled back.
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT=y
+CONFIG_SECURE_SIGNED_APPS_RSA_SCHEME=y
+CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT=y
+CONFIG_SECURE_BOOT_BUILD_SIGNED_BINARIES=y
+CONFIG_SECURE_BOOT_SIGNING_KEY="signing-key.pem"
+
+# The console on USB only. The default UART's pins, GPIO43 and 44, are the
+# W5500's MOSI and MISO on this board.
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+
+# Speed. The interpreter runs the module's code and memory from PSRAM.
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+CONFIG_COMPILER_OPTIMIZATION_PERF=y
+CONFIG_SPIRAM_SPEED_80M=y
+CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB=y
+CONFIG_ESP32S3_DATA_CACHE_64KB=y
+CONFIG_ESP32S3_DATA_CACHE_LINE_64B=y
+
+# Refuse a NATS server whose certificate has expired. A board that does not know
+# the time refuses them all, but it denies every tap then anyway.
+CONFIG_MBEDTLS_HAVE_TIME_DATE=y
+
+# PSRAM, reached through plain malloc for anything above 16 KB.
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_OCT=y
+CONFIG_SPIRAM_USE_MALLOC=y
+CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=16384
+
+# WAMR: the fast interpreter only. The module imports only what core.c gives it,
+# so no WASI.
+CONFIG_WAMR_ENABLE_INTERP=y
+CONFIG_WAMR_INTERP_FAST=y
+# CONFIG_WAMR_ENABLE_AOT is not set
+# CONFIG_WAMR_ENABLE_LIBC_WASI is not set
+# CONFIG_WAMR_ENABLE_LIB_PTHREAD is not set
+
+# WAMR 2.4.0's ESP-IDF platform code is written against newlib. ESP-IDF 6.0
+# defaults to picolibc, where it does not compile.
+CONFIG_LIBC_NEWLIB=y

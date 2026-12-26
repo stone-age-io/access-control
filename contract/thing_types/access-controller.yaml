@@ -8,7 +8,7 @@ operations:
 metadata_schema:
   type: object
   properties:
-    model: {type: string, title: Board, enum: [kincony-server-mini, kincony-pi5r8]}
+    model: {type: string, title: Board, enum: [kincony-server-mini, kincony-pi5r8, kincony-f8]}
     serial: {type: string, title: Serial number}
     reader_bus: {type: string, title: RS485 device}
     relays: {type: integer, title: Relay outputs}

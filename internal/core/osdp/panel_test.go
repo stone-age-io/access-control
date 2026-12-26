@@ -123,7 +123,7 @@ func online(t *testing.T, p *Panel, addr byte, at time.Time) []byte {
 	out = p.Step(at, wire.BuildReply(addr, 0, wire.ReplyPDID, make([]byte, 12)))
 	out = p.Step(at, wire.BuildReply(addr, 1, wire.ReplyPDCAP, nil))
 	c, _, _ := wire.ParseReply(out.Send)
-	if c == nil || c.Code != wire.CmdPoll {
+	if c.Code != wire.CmdPoll {
 		t.Fatalf("not polling after ID and CAP: %+v", out)
 	}
 	return out.Send
@@ -234,7 +234,7 @@ func TestSkipsEchoAndForeignTraffic(t *testing.T) {
 		t.Fatalf("echo and foreign traffic ended the exchange: %+v", out)
 	}
 	out = p.Step(t0.Add(2*time.Millisecond), ours[4:])
-	if next, _, _ := wire.ParseReply(out.Send); next == nil || next.Code != wire.CmdCap {
+	if next, _, _ := wire.ParseReply(out.Send); next.Code != wire.CmdCap {
 		t.Errorf("after its reply the panel sent %+v, want CMD_CAP", next)
 	}
 }
@@ -276,5 +276,32 @@ func TestBytesWithNothingInFlightAreDropped(t *testing.T) {
 	out := p.Step(t0, wire.BuildReply(4, 0, wire.ReplyACK, nil))
 	if out.Send != nil || p.Waiting() {
 		t.Errorf("stray bytes with nothing armed: %+v", out)
+	}
+}
+
+// A reader with nothing to say is polled about twenty times a second, all day.
+// That must leave no garbage: on the ESP32 board a collection stops every door
+// for a second.
+func TestIdlePollLeavesNoGarbage(t *testing.T) {
+	t0 := time.Unix(0, 0)
+	p := NewPanel()
+	p.Arm(1)
+	online(t, p, 1, t0)
+	ack := [4][]byte{}
+	for seq := range ack {
+		ack[seq] = wire.BuildReply(1, byte(seq), wire.ReplyACK, nil)
+	}
+	at := t0.Add(time.Second)
+	if n := testing.AllocsPerRun(100, func() {
+		out := p.Step(at, nil)
+		if len(out.Send) > 0 {
+			p.Step(at, ack[p.txSeq])
+		}
+		at = at.Add(100 * time.Millisecond)
+	}); n != 0 {
+		t.Errorf("a poll allocates %v times", n)
+	}
+	if on, armed := p.Online(); on != 1 || armed != 1 {
+		t.Errorf("%d of %d online", on, armed)
 	}
 }

@@ -24,6 +24,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
+#include <pthread.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -34,12 +35,27 @@
 #include "esp_littlefs.h"
 #include "esp_log.h"
 #include "esp_memory_utils.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "nvs_flash.h"
+#include "screen.h"
 #include "wasm_export.h"
 
 static const char *TAG = "spike";
+
+#ifndef SPIKE_KEEP
+#define SPIKE_KEEP 0
+#endif
+
+#ifndef SPIKE_PULL
+#define SPIKE_PULL 0
+#endif
+
+// How many checks to skip for each one run. A kept store is for timing boots,
+// so it samples; the full run does every one.
+#define CHECK_EVERY (SPIKE_KEEP || SPIKE_PULL ? 20 : 1)
 
 extern const uint8_t wasm_start[] asm("_binary_core_wasm_start");
 extern const uint8_t wasm_end[] asm("_binary_core_wasm_end");
@@ -117,12 +133,12 @@ static bool file_sync(int id)
     return true;
 }
 
-// store_open formats the partition, so every run measures a sync from empty,
-// mounts it, and opens the files.
-static bool store_open(void)
+// store_open formats the partition, so every run measures a sync from empty
+// (unless keep is set), mounts it, and opens the files.
+static bool store_open(bool keep)
 {
     int64_t t = esp_timer_get_time();
-    esp_err_t err = esp_littlefs_format(STORE_LABEL);
+    esp_err_t err = keep ? ESP_OK : esp_littlefs_format(STORE_LABEL);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "format: %s", esp_err_to_name(err));
         return false;
@@ -139,7 +155,8 @@ static bool store_open(void)
     if (!files_open()) {
         return false;
     }
-    ESP_LOGI(TAG, "store formatted and mounted in %lld ms", (esp_timer_get_time() - t) / 1000);
+    ESP_LOGI(TAG, "store %s in %lld ms", keep ? "mounted" : "formatted and mounted",
+             (esp_timer_get_time() - t) / 1000);
     return true;
 }
 
@@ -161,6 +178,10 @@ static int32_t imp_file_size(wasm_exec_env_t e, int32_t id)
     return id == 0 || id == 1 ? files[id].len : -1;
 }
 
+// What file_read has cost since boot() last cleared it.
+static int reads;
+static int64_t read_us;
+
 static int32_t imp_file_read(wasm_exec_env_t e, int32_t id, int32_t off, uint8_t *dst, int32_t n)
 {
     (void)e;
@@ -170,7 +191,10 @@ static int32_t imp_file_read(wasm_exec_env_t e, int32_t id, int32_t off, uint8_t
     if (off < 0 || off >= files[id].len) {
         return 0;
     }
+    int64_t t = esp_timer_get_time();
     ssize_t got = pread(files[id].fd, dst, n, off);
+    read_us += esp_timer_get_time() - t;
+    reads++;
     return got < 0 ? -1 : (int32_t)got;
 }
 
@@ -227,9 +251,10 @@ static NativeSymbol natives[] = {
 static wasm_module_t mod;
 static wasm_module_inst_t inst;
 static wasm_exec_env_t env;
-static wasm_function_inst_t fn_apply, fn_decide, fn_heap_bytes, fn_log_dead, fn_compact, fn_event, fn_events_reset;
+static wasm_function_inst_t fn_apply, fn_decide, fn_heap_bytes, fn_log_dead, fn_compact, fn_compact_step, fn_event, fn_events_reset;
 static uint32_t buf_app; // the shared buffer, as an address in linear memory
 static uint32_t buf_size;
+static int32_t boot_keys; // how many keys the last boot found in the log
 
 // call runs an export. argv carries the arguments in and the result out, in
 // argv[0]. On a trap it logs the exception and returns false.
@@ -262,16 +287,27 @@ static bool copy_in(const char *a, size_t alen, const char *b, size_t blen)
     return true;
 }
 
+static void *psram_malloc(unsigned int size)
+{
+    return heap_caps_malloc(size, MALLOC_CAP_SPIRAM);
+}
+
+static void *psram_realloc(void *p, unsigned int size)
+{
+    return heap_caps_realloc(p, size, MALLOC_CAP_SPIRAM);
+}
+
 // load starts the runtime and loads the module, once.
 static bool load(void)
 {
     RuntimeInitArgs init;
     memset(&init, 0, sizeof(init));
-    // Plain malloc. With CONFIG_SPIRAM_USE_MALLOC, anything above 16 KB lands
-    // in PSRAM, linear memory included. The run reports whether it did.
+    // Everything WAMR allocates goes in PSRAM. Loading the module makes
+    // thousands of small allocations, and plain malloc puts those in internal
+    // RAM until none is left for the network stack.
     init.mem_alloc_type = Alloc_With_Allocator;
-    init.mem_alloc_option.allocator.malloc_func = (void *)malloc;
-    init.mem_alloc_option.allocator.realloc_func = (void *)realloc;
+    init.mem_alloc_option.allocator.malloc_func = (void *)psram_malloc;
+    init.mem_alloc_option.allocator.realloc_func = (void *)psram_realloc;
     init.mem_alloc_option.allocator.free_func = (void *)free;
     if (!wasm_runtime_full_init(&init)) {
         ESP_LOGE(TAG, "wasm_runtime_full_init failed");
@@ -300,6 +336,7 @@ static bool load(void)
     }
     ESP_LOGI(TAG, "module: %" PRIu32 " KB, loaded in %lld ms", size / 1024,
              (esp_timer_get_time() - t) / 1000);
+    log_heap("loaded");
     return true;
 }
 
@@ -333,9 +370,10 @@ static bool boot(const char *name)
     fn_heap_bytes = wasm_runtime_lookup_function(inst, "heap_bytes");
     fn_log_dead = wasm_runtime_lookup_function(inst, "log_dead");
     fn_compact = wasm_runtime_lookup_function(inst, "compact");
+    fn_compact_step = wasm_runtime_lookup_function(inst, "compact_step");
     fn_event = wasm_runtime_lookup_function(inst, "event");
     fn_events_reset = wasm_runtime_lookup_function(inst, "events_reset");
-    if (!fn_buf_ptr || !fn_buf_size || !fn_open || !fn_apply || !fn_decide || !fn_heap_bytes || !fn_log_dead || !fn_compact
+    if (!fn_buf_ptr || !fn_buf_size || !fn_open || !fn_apply || !fn_decide || !fn_heap_bytes || !fn_log_dead || !fn_compact || !fn_compact_step
         || !fn_event || !fn_events_reset) {
         ESP_LOGE(TAG, "the module is missing an export");
         return false;
@@ -350,14 +388,18 @@ static bool boot(const char *name)
     buf_size = argv[0];
 
     int32_t before = files[0].len;
+    reads = 0;
+    read_us = 0;
     int64_t t = esp_timer_get_time();
     if (!call(fn_open, 0, argv) || (int32_t)argv[0] < 0) {
         ESP_LOGE(TAG, "open: the log cannot be read");
         return false;
     }
+    boot_keys = (int32_t)argv[0];
     ESP_LOGI(TAG, "%s boot: opened a %" PRId32 " KB log in %lld ms: %" PRId32 " keys, cut %" PRId32
                   " bytes of torn tail",
-             name, before / 1024, (esp_timer_get_time() - t) / 1000, (int32_t)argv[0], before - files[0].len);
+             name, before / 1024, (esp_timer_get_time() - t) / 1000, boot_keys, before - files[0].len);
+    ESP_LOGI(TAG, "%s boot: %d file reads took %lld ms of that", name, reads, read_us / 1000);
     return true;
 }
 
@@ -396,12 +438,37 @@ static const char *next_line(const char **p, const char **eol)
     return line;
 }
 
-// yield_sometimes lets the idle task run, so the watchdog stays fed.
-static void yield_sometimes(int n)
+// yield_sometimes lets the idle task run about once a second, so the watchdog
+// stays fed however slow a call is, at a cost of 1% of the time measured.
+static void yield_sometimes(void)
 {
-    if (n % 200 == 0) {
+    static int64_t last;
+    if (esp_timer_get_time() - last > 1000000) {
         vTaskDelay(1);
+        last = esp_timer_get_time();
     }
+}
+
+// put_line applies one put line's record, with spaces added to its value: the
+// same meaning in different bytes. *result is what apply returned.
+static bool put_line(const char *q, const char *eol, int spaces, int32_t *result)
+{
+    size_t klen, vlen;
+    const char *key = field(&q, eol, &klen);
+    const char *val = field(&q, eol, &vlen);
+    if (klen + vlen + spaces > buf_size || !copy_in(key, klen, val, vlen)) {
+        return false;
+    }
+    memset(buf() + klen + vlen, ' ', spaces);
+    uint32_t argv[2] = {klen, vlen + spaces};
+    if (!call(fn_apply, 2, argv)) {
+        return false;
+    }
+    *result = (int32_t)argv[0];
+    if (*result < 0) {
+        ESP_LOGE(TAG, "apply %.*s: %" PRId32, (int)klen, key, *result);
+    }
+    return true;
 }
 
 // put_pass runs every put line once, then syncs the log. With add_space, it
@@ -412,47 +479,31 @@ static bool put_pass(const char *pass, bool add_space)
     const char *end = (const char *)fixture_end;
     int n = 0, written = 0, unchanged = 0, removed = 0, refused = 0, failed = 0;
     int32_t before = files[0].len;
-    int64_t t = esp_timer_get_time();
+    int64_t t = esp_timer_get_time(), progress = t;
 
     while (p < end) {
         const char *eol;
         const char *q = next_line(&p, &eol);
-        size_t kind_len, klen, vlen;
+        size_t kind_len;
         const char *kind = field(&q, eol, &kind_len);
         if (kind_len != 3 || memcmp(kind, "put", 3) != 0) {
             continue;
         }
-        const char *key = field(&q, eol, &klen);
-        const char *val = field(&q, eol, &vlen);
-        if (!copy_in(key, klen, val, vlen)) {
+        int32_t result;
+        if (!put_line(q, eol, add_space, &result)) {
             return false;
         }
-        if (add_space) {
-            if (klen + vlen + 1 > buf_size) {
-                return false;
-            }
-            buf()[klen + vlen] = ' ';
-            vlen++;
-        }
-        uint32_t argv[2] = {klen, vlen};
-        if (!call(fn_apply, 2, argv)) {
-            return false;
-        }
-        switch ((int32_t)argv[0]) {
+        switch (result) {
         case 1: written++; break;
         case 2: unchanged++; break;
         case 3: removed++; break;
-        case -1:
-            refused++;
-            ESP_LOGW(TAG, "refused: %.*s", (int)klen, key);
-            break;
-        default:
-            failed++;
-            ESP_LOGE(TAG, "log write failed: %.*s", (int)klen, key);
-            break;
+        case -1: refused++; break;
+        default: failed++; break;
         }
-        yield_sometimes(++n);
-        if (n % 5000 == 0) {
+        n++;
+        yield_sometimes();
+        if (esp_timer_get_time() - progress > 10000000) {
+            progress = esp_timer_get_time();
             ESP_LOGI(TAG, "%s: %d puts", pass, n);
         }
     }
@@ -519,7 +570,8 @@ static bool event_pass(void)
             ESP_LOGE(TAG, "MISMATCH event %.*s: got %.*s, want %.*s", (int)elen, event, (int)got,
                      (const char *)buf(), (int)wlen, want);
         }
-        yield_sometimes(++n);
+        n++;
+        yield_sometimes();
     }
 
     ESP_LOGI(TAG, "events: %d (%d mismatched), %lld us each, worst %lld us", n, mismatched,
@@ -527,54 +579,75 @@ static bool event_pass(void)
     return mismatched == 0 && n > 0;
 }
 
-// check_pass runs every check line and compares the reason, then plays the
-// event lines.
+// next_check finds the next check line at or after *p, moves *p past it, and
+// sets *fields and *eol to what follows "check". False at the fixture's end.
+static bool next_check(const char **p, const char **fields, const char **eol)
+{
+    while (*p < (const char *)fixture_end) {
+        const char *q = next_line(p, eol);
+        size_t len;
+        const char *kind = field(&q, *eol, &len);
+        if (len == 5 && memcmp(kind, "check", 5) == 0) {
+            *fields = q;
+            return true;
+        }
+    }
+    return false;
+}
+
+// check_line decides one check line's tap, and compares the reason. *us is
+// how long the decide took.
+static bool check_line(const char *q, const char *eol, int64_t *us)
+{
+    size_t clen, plen, ulen, wlen;
+    const char *cred = field(&q, eol, &clen);
+    const char *portal = field(&q, eol, &plen);
+    const char *u = field(&q, eol, &ulen);
+    const char *want = field(&q, eol, &wlen);
+    char num[24];
+    snprintf(num, sizeof(num), "%.*s", (int)ulen, u);
+    int64_t at = strtoll(num, NULL, 10);
+
+    if (!copy_in(cred, clen, portal, plen)) {
+        return false;
+    }
+    uint32_t argv[4] = {clen, plen};
+    memcpy(&argv[2], &at, sizeof(at)); // an i64 takes two cells
+    int64_t t = esp_timer_get_time();
+    if (!call(fn_decide, 4, argv)) {
+        return false;
+    }
+    *us = esp_timer_get_time() - t;
+    uint32_t got = argv[0];
+    if (got != wlen || memcmp(buf(), want, got) != 0) {
+        ESP_LOGE(TAG, "MISMATCH %.*s at %.*s: got %.*s, want %.*s", (int)clen, cred, (int)plen, portal,
+                 (int)got, (const char *)buf(), (int)wlen, want);
+        return false;
+    }
+    return true;
+}
+
+// check_pass runs every check line, then plays the event lines.
 static bool check_pass(void)
 {
-    const char *p = (const char *)fixture_start;
-    const char *end = (const char *)fixture_end;
-    int n = 0, mismatched = 0;
+    const char *p = (const char *)fixture_start, *q, *eol;
+    int n = 0, mismatched = 0, seen = 0;
     int64_t us = 0, worst = 0;
 
-    while (p < end) {
-        const char *eol;
-        const char *q = next_line(&p, &eol);
-        size_t kind_len, clen, plen, ulen, wlen;
-        const char *kind = field(&q, eol, &kind_len);
-        if (kind_len != 5 || memcmp(kind, "check", 5) != 0) {
+    while (next_check(&p, &q, &eol)) {
+        if (seen++ % CHECK_EVERY != 0) {
             continue;
         }
-        const char *cred = field(&q, eol, &clen);
-        const char *portal = field(&q, eol, &plen);
-        const char *u = field(&q, eol, &ulen);
-        const char *want = field(&q, eol, &wlen);
-        char num[24];
-        snprintf(num, sizeof(num), "%.*s", (int)ulen, u);
-        int64_t at = strtoll(num, NULL, 10);
-
-        if (!copy_in(cred, clen, portal, plen)) {
-            return false;
+        int64_t d = 0;
+        if (!check_line(q, eol, &d)) {
+            mismatched++;
         }
-        uint32_t argv[4] = {clen, plen};
-        memcpy(&argv[2], &at, sizeof(at)); // an i64 takes two cells
-        int64_t t = esp_timer_get_time();
-        if (!call(fn_decide, 4, argv)) {
-            return false;
-        }
-        int64_t d = esp_timer_get_time() - t;
         us += d;
         if (d > worst) {
             worst = d;
         }
-        uint32_t got = argv[0];
-        if (got != wlen || memcmp(buf(), want, got) != 0) {
-            mismatched++;
-            if (mismatched <= 10) {
-                ESP_LOGE(TAG, "MISMATCH %.*s at %.*s: got %.*s, want %.*s", (int)clen, cred, (int)plen,
-                         portal, (int)got, (const char *)buf(), (int)wlen, want);
-            }
-        }
-        yield_sometimes(++n);
+        n++;
+        yield_sometimes();
     }
 
     ESP_LOGI(TAG, "checks: %d (%d mismatched), %lld us each, worst %lld us", n, mismatched,
@@ -582,20 +655,63 @@ static bool check_pass(void)
     return event_pass() && mismatched == 0 && n > 0;
 }
 
-// compact has the module compact the log, if it judges it worth it.
-static bool compact(void)
+// How many records each step of a compaction covers. A tap can wait for one
+// step, so keep it small.
+#define COMPACT_RECORDS 16
+
+// compact has the module compact the log, if it judges it worth it, or always
+// with force. It runs a check between steps, as a tap would come.
+static bool compact(bool force)
 {
+    const char *p = (const char *)fixture_start, *q, *eol;
     int32_t before = files[0].len;
-    uint32_t argv[1] = {0}; // force: no
+    int steps = 0, slow = 0, mismatched = 0;
+    int64_t worst = 0, step_us = 0;
+
+    uint32_t argv[1] = {force};
     int64_t t = esp_timer_get_time();
     if (!call(fn_compact, 1, argv)) {
         return false;
     }
-    int32_t r = (int32_t)argv[0];
+    ESP_LOGI(TAG, "compact: start returned %" PRId32 " in %lld ms", (int32_t)argv[0],
+             (esp_timer_get_time() - t) / 1000);
+    if ((int32_t)argv[0] != 1) {
+        return false;
+    }
+
+    int32_t done = 0;
+    while (done == 0) {
+        argv[0] = COMPACT_RECORDS;
+        int64_t s = esp_timer_get_time();
+        if (!call(fn_compact_step, 1, argv)) {
+            return false;
+        }
+        s = esp_timer_get_time() - s;
+        done = (int32_t)argv[0];
+        steps++;
+        step_us += s;
+        if (s > worst) {
+            worst = s;
+        }
+        if (s > 200000) {
+            slow++;
+        }
+        if (!next_check(&p, &q, &eol)) {
+            p = (const char *)fixture_start; // start over from the first
+            next_check(&p, &q, &eol);
+        }
+        int64_t d;
+        if (!check_line(q, eol, &d)) {
+            mismatched++;
+        }
+        yield_sometimes();
+    }
     ESP_LOGI(TAG, "compact: %s in %lld ms; the log went from %" PRId32 " KB to %" PRId32 " KB",
-             r == 1 ? "done" : r == 0 ? "not needed" : "FAILED", (esp_timer_get_time() - t) / 1000,
-             before / 1024, files[0].len / 1024);
-    return r == 1;
+             done == 1 ? "done" : "FAILED", (esp_timer_get_time() - t) / 1000, before / 1024,
+             files[0].len / 1024);
+    ESP_LOGI(TAG, "compact: %d steps, %lld ms each, worst %lld ms, %d over 200 ms; a check after each (%d mismatched)",
+             steps, step_us / steps / 1000, worst / 1000, slow, mismatched);
+    return done == 1 && mismatched == 0;
 }
 
 static void report(void)
@@ -609,19 +725,31 @@ static void report(void)
     uint64_t mem_bytes = wasm_memory_get_cur_page_count(mem) * wasm_memory_get_bytes_per_page(mem);
     ESP_LOGI(TAG, "linear memory: %" PRIu32 " KB, in %s", (uint32_t)(mem_bytes / 1024),
              esp_ptr_external_ram(buf()) ? "PSRAM" : "internal RAM");
+    int64_t t = esp_timer_get_time();
     if (call(fn_heap_bytes, 0, argv)) {
-        ESP_LOGI(TAG, "heap in use after a GC: %" PRIu32 " KB", argv[0] / 1024);
+        ESP_LOGI(TAG, "heap in use after a GC: %" PRIu32 " KB; the GC took %lld ms", argv[0] / 1024,
+                 (esp_timer_get_time() - t) / 1000);
     }
     log_heap("now");
 }
 
-void app_main(void)
+static void run(void)
 {
     log_heap("before");
-    if (!store_open() || !load() || !boot("first")) {
+    if (!store_open(SPIKE_KEEP) || !load() || !boot("first")) {
         ESP_LOGE(TAG, "FAIL");
         return;
     }
+
+#if SPIKE_KEEP
+    bool kept = check_pass();
+    kept = compact(true) && kept;
+    kept = check_pass() && kept;
+    kept = reboot() && check_pass() && kept;
+    report();
+    ESP_LOGI(TAG, "%s", kept ? "PASS" : "FAIL");
+    return;
+#endif
 
     bool ok = put_pass("sync   ", false);
     ok = put_pass("resync ", false) && ok;
@@ -629,7 +757,7 @@ void app_main(void)
     report();
     ok = put_pass("rewrite", true) && ok;
     report();
-    ok = compact() && ok;
+    ok = compact(false) && ok;
     ok = check_pass() && ok;
     report();
 
@@ -646,4 +774,222 @@ void app_main(void)
     ok = check_pass() && ok;
     report();
     ESP_LOGI(TAG, "%s", ok ? "PASS" : "FAIL");
+}
+
+// ---- The power-pull test ---------------------------------------------------
+//
+// It changes records and compacts without stopping, so a power cut nearly
+// always lands in the middle of both. After every BATCH changes it syncs the
+// log, and only then notes in NVS how far it got. So at each boot:
+//   - every key must still be there (it never deletes one);
+//   - the last batch noted must be in the log, exactly as written;
+//   - a sample of the checks, and every event, must still agree.
+// Changes made after the last note may be lost: a sync re-delivers those.
+//
+// The screen and the log count the boots that passed. NVS keeps the counts, so
+// they outlive the power. A failure stops the test, to keep what is in flash.
+
+#define BATCH 20
+
+// Bigger steps than a tap could wait for: a compaction then ends every ten
+// seconds or so, and more of the cuts land near the rename.
+#define PULL_RECORDS 64
+
+static nvs_handle_t nvs;
+
+static uint32_t note(const char *key)
+{
+    uint32_t v = 0;
+    nvs_get_u32(nvs, key, &v); // absent is 0
+    return v;
+}
+
+static void set_note(const char *key, uint32_t v)
+{
+    ESP_ERROR_CHECK(nvs_set_u32(nvs, key, v));
+    ESP_ERROR_CHECK(nvs_commit(nvs));
+}
+
+static void screen_count(int row, const char *label, uint32_t n)
+{
+    char s[32];
+    snprintf(s, sizeof(s), "%-12s%" PRIu32, label, n);
+    screen_line(row, s);
+}
+
+static void screen_start(void)
+{
+    i2c_master_bus_config_t cfg = {
+        .i2c_port = I2C_NUM_0,
+        .sda_io_num = 8,
+        .scl_io_num = 18,
+        .clk_source = I2C_CLK_SRC_DEFAULT,
+        .glitch_ignore_cnt = 7,
+        .flags.enable_internal_pullup = true,
+    };
+    i2c_master_bus_handle_t bus;
+    ESP_ERROR_CHECK(i2c_new_master_bus(&cfg, &bus));
+    esp_err_t err = screen_init(bus);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "no screen: %s", esp_err_to_name(err)); // the log still tells
+    }
+}
+
+// put_lines fills lines with where each put line's record starts, if it is not
+// NULL, and returns how many there are.
+static int put_lines(const char **lines)
+{
+    const char *p = (const char *)fixture_start, *eol;
+    int n = 0;
+    while (p < (const char *)fixture_end) {
+        const char *q = next_line(&p, &eol);
+        if (eol - q > 4 && memcmp(q, "put\t", 4) == 0) {
+            if (lines != NULL) {
+                lines[n] = q + 4;
+            }
+            n++;
+        }
+    }
+    return n;
+}
+
+// change makes the test's i'th change, counting from the first ever: record i,
+// round and round, with a number of spaces that differs from round to round.
+static bool change(const char **lines, int n, uint32_t i, int32_t *result)
+{
+    const char *q = lines[i % n];
+    const char *eol = memchr(q, '\n', (const char *)fixture_end - q);
+    return put_line(q, eol ? eol : (const char *)fixture_end, 1 + i / n % 4, result);
+}
+
+// pull_check is what must hold after a power cut. batches is how many NVS says
+// were synced.
+static bool pull_check(const char **lines, int n, uint32_t batches)
+{
+    if (boot_keys != n) {
+        ESP_LOGE(TAG, "the log holds %" PRId32 " keys, want %d", boot_keys, n);
+        return false;
+    }
+    for (uint32_t i = batches > 0 ? (batches - 1) * BATCH : 0; i < batches * BATCH; i++) {
+        int32_t result;
+        if (!change(lines, n, i, &result) || result != 2) { // 2: the log holds exactly this
+            ESP_LOGE(TAG, "change %" PRIu32 " was synced and is lost", i);
+            return false;
+        }
+    }
+    return check_pass();
+}
+
+// pull_change makes changes and compacts until the power goes. It returns only
+// when something fails.
+static void pull_change(const char **lines, int n, uint32_t batches)
+{
+    int32_t compacted = 1; // finished, so start one
+    for (;; batches++) {
+        for (uint32_t i = batches * BATCH; i < (batches + 1) * BATCH; i++) {
+            int32_t result;
+            if (!change(lines, n, i, &result) || result < 0) {
+                return;
+            }
+            uint32_t argv[1] = {compacted == 1 ? 1 : PULL_RECORDS}; // force, or how many
+            if (!call(compacted == 1 ? fn_compact : fn_compact_step, 1, argv)) {
+                return;
+            }
+            if (compacted == 1) {
+                if ((int32_t)argv[0] != 1) {
+                    ESP_LOGE(TAG, "a compaction did not start");
+                    return;
+                }
+                compacted = 0;
+            } else {
+                compacted = (int32_t)argv[0];
+                if (compacted < 0) {
+                    ESP_LOGE(TAG, "a compaction failed");
+                    return;
+                }
+            }
+            yield_sometimes();
+        }
+        if (!file_sync(0)) {
+            return;
+        }
+        set_note("batches", batches + 1);
+        screen_count(7, "CHANGES", (batches + 1) * BATCH);
+    }
+}
+
+static void pull_run(void)
+{
+    ESP_ERROR_CHECK(nvs_flash_init());
+    ESP_ERROR_CHECK(nvs_open("pull", NVS_READWRITE, &nvs));
+    screen_start();
+    screen_line(0, "POWER PULL TEST");
+
+    int n = put_lines(NULL);
+    const char **lines = heap_caps_malloc(n * sizeof(*lines), MALLOC_CAP_SPIRAM);
+    if (lines == NULL) {
+        ESP_LOGE(TAG, "no memory for the fixture's lines");
+        return;
+    }
+    put_lines(lines);
+
+    bool first = note("records") != n; // or another fixture: start over
+    screen_line(2, first ? "FIRST SYNC..." : "CHECKING...");
+    bool ok = store_open(!first) && load() && boot("pull");
+    if (first) {
+        ESP_ERROR_CHECK(nvs_erase_all(nvs));
+        ok = ok && put_pass("sync   ", false);
+        if (ok) {
+            set_note("records", n); // last: a cut before this starts over
+        }
+    } else {
+        ok = ok && pull_check(lines, n, note("batches"));
+        const char *which = !ok ? "failed" : esp_reset_reason() == ESP_RST_POWERON ? "pulls" : "resets";
+        set_note(which, note(which) + 1);
+    }
+
+    ESP_LOGI(TAG, "pull: %s; reset reason %d; so far %" PRIu32 " power pulls and %" PRIu32 " resets passed, %" PRIu32
+                  " failed; %" PRIu32 " changes synced",
+             ok ? "OK" : "FAILED", esp_reset_reason(), note("pulls"), note("resets"), note("failed"),
+             note("batches") * BATCH);
+    screen_count(4, "PULLS OK", note("pulls"));
+    screen_count(5, "RESETS OK", note("resets"));
+    screen_count(6, "FAILED", note("failed"));
+    if (ok) {
+        screen_line(2, "OK. PULL ANY TIME");
+        pull_change(lines, n, note("batches"));
+        ESP_LOGE(TAG, "pull: FAILED while running");
+        set_note("failed", note("failed") + 1);
+        screen_count(6, "FAILED", note("failed"));
+    }
+    screen_line(2, "FAILED. STOPPED.");
+}
+
+static void *run_thread(void *arg)
+{
+    (void)arg;
+    if (SPIKE_PULL) {
+        pull_run();
+    } else {
+        run();
+    }
+    return NULL;
+}
+
+// WAMR asks for pthread_self(), which on ESP-IDF asserts on any task that
+// pthread_create did not start, the main task included. So the run gets a
+// pthread, with a stack big enough for the interpreter.
+void app_main(void)
+{
+    pthread_attr_t attr;
+    pthread_t thread;
+    pthread_attr_init(&attr);
+    pthread_attr_setstacksize(&attr, 32 * 1024);
+    int err = pthread_create(&thread, &attr, run_thread, NULL);
+    if (err != 0) {
+        ESP_LOGE(TAG, "FAIL");
+        ESP_LOGE(TAG, "pthread_create: %d", err);
+        return;
+    }
+    pthread_join(thread, NULL);
 }

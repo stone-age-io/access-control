@@ -56,6 +56,9 @@ func TestParseHeartbeatRejects(t *testing.T) {
 // an event, so a health request can never land in the audit stream.
 func TestHealthSubject(t *testing.T) {
 	s := Default()
+	if got := s.Update("hq", "b1"); got != "acc.hq.cmd.ctrl.b1.update" {
+		t.Errorf("Update = %q", got)
+	}
 	subj := s.Health("hq", "ctrl-hq-1")
 	if subj != "acc.hq.cmd.ctrl.ctrl-hq-1.health" {
 		t.Fatalf("Health = %q", subj)

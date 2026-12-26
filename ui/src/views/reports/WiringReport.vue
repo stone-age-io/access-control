@@ -26,6 +26,7 @@ const ctrlById = computed(() => new Map(controllers.value.map((c) => [c.id, c]))
 const MODEL_LABEL: Record<ControllerModel, string> = {
   'kincony-server-mini': 'GPIO · CM4',
   'kincony-pi5r8': 'I²C / MCP23017 · CM5',
+  'kincony-f8': 'PCF8575 · ESP32-S3',
 }
 function modelLabel(m: ControllerModel | ''): string {
   return m ? MODEL_LABEL[m] || m : '—'

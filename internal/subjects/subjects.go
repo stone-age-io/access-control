@@ -46,10 +46,6 @@ package subjects
 import (
 	"fmt"
 	"strings"
-
-	"github.com/nats-io/nats.go"
-	"github.com/nats-io/nats.go/jetstream"
-	"github.com/nats-io/nuid"
 )
 
 // DefaultApp is the app-discriminator segment used unless a deployment overrides it.
@@ -232,6 +228,13 @@ func (s Subjects) Health(location, code string) string {
 	return s.command(location, CtrlType, code, "health")
 }
 
+// Update is the subject on which an ESP32 board is told to install new firmware:
+// {app}.{location}.cmd.ctrl.{code}.update. The Linux controller does not listen
+// to it.
+func (s Subjects) Update(location, code string) string {
+	return s.command(location, CtrlType, code, "update")
+}
+
 // EventsWildcards is the ACC_EVENTS stream's subject set and the audit consumer's
 // filter: the whole evt channel at every location, which takes in the
 // location-scoped fire input (4 tokens) and every portal, area and controller
@@ -280,19 +283,6 @@ func IsEvent(subject string) bool {
 	return len(parts) >= 4 && parts[2] == ChannelEvt
 }
 
-// EventMsg builds the message for one publish. A subject on the evt channel gets
-// a Nats-Msg-Id, made once per event, so the stream stores the event once even if
-// a publish is retried within its duplicate window. Anything else, such as a
-// heartbeat or a command, goes without one: no stream captures it.
-func EventMsg(subject string, data []byte) *nats.Msg {
-	msg := &nats.Msg{Subject: subject, Data: data}
-	if IsEvent(subject) {
-		msg.Header = nats.Header{}
-		msg.Header.Set(jetstream.MsgIDHeader, nuid.Next())
-	}
-	return msg
-}
-
 // ParseEvent splits an event subject into its location/type/thing/kind. Two forms
 // are recognized; ok is false for anything else (wrong app, wrong shape):
 //
@@ -325,6 +315,16 @@ func (s Subjects) ParseHeartbeat(subject string) (location, code string, ok bool
 		return "", "", false
 	}
 	return parts[1], parts[4], true
+}
+
+// ParseTap splits a tap subject {app}.{location}.tap.{type}.{thing}. ok is false
+// for anything that is not a well-formed tap subject.
+func (s Subjects) ParseTap(subject string) (location, ptype, thing string, ok bool) {
+	parts := strings.Split(subject, ".")
+	if len(parts) != 5 || parts[0] != s.App() || parts[2] != ChannelTap {
+		return "", "", "", false
+	}
+	return parts[1], parts[3], parts[4], true
 }
 
 // ParseCommand splits a command subject {app}.{location}.cmd.{type}.{thing}.{action}.

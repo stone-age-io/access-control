@@ -96,11 +96,13 @@ plugin-vue hashes a component's raw source, CRs included, into its scope id, and
 out with mixed endings, which git classes as binary and so never normalizes on commit. If an existing checkout
 predates that rule, re-check out `ui/` and `internal/webui/public` before building.
 
-A second CI job, **wasm-conformance**, builds `internal/core` with TinyGo (`spike/wamr/build-tinygo.ps1`, under
-pwsh) and fails if the WASM build and native Go give a different result for any line of the fixture
-(`spike/wamr/fixture`: taps, then door, command and aux events through `spike/wamr/events`). A new repo import
-in the core must be added to the build script's package list, or the job fails. Run it locally per
-`spike/wamr/README.md`.
+A second CI job, **wasm-conformance**, builds the ESP32 board's module (`internal/core` and `internal/board`) with
+TinyGo (`firmware/esp32/build-module.ps1`, under pwsh). It fails if the WASM build and native Go differ on any line of
+the fixture (`spike/wamr/fixture`: taps, then door, command and aux events through `spike/wamr/events`) or any call of
+`internal/board/scenario.txt` (the board's whole controller; `go test ./internal/board -update` writes its effects
+again, so read the diff). Code the board builds may not import nats.go, and a new repo import in it must be added to
+the build script's package list, or the job fails. Run it locally per `spike/wamr/README.md`. A third, **firmware**, builds the ESP-IDF app around that module, signed
+with a key made for the run, and keeps nothing.
 
 ## Release
 
@@ -718,7 +720,9 @@ Then the **read-path** pass: `1750000045`–`1750000048` (events list, unacknowl
 denied-tap indexes, each composite ending in its sort's tiebreak column; `1750000047` also drops three unused
 `audit_logs` indexes), and `1750000049` (`events.user_name`, the cardholder's name resolved at projection time).
 Then `1750000050` (`cardholders.checked_in_at` + `checked_in_location`, whether a visitor is on site and where; no
-cascade, so deleting a site leaves its visitors on the list).
+cascade, so deleting a site leaves its visitors on the list). Then `1750000051` (`controllers.model` gains
+`kincony-f8`, the ESP32 board: its profile in `internal/drivers/hardware` exists for the console only, its firmware is
+`firmware/esp32`, and `access-controller` refuses the model).
 The dev fixtures `1750000010` (now an empty no-op; it seeded the `admin@local.dev` operator) and `1750000014`
 (seeded portals set NATS-only, `reader_address = -1`) sit among these, both guarded to touch only the seeded fixture.
 

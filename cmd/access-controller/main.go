@@ -183,6 +183,9 @@ func main() {
 		if !ok {
 			log.Fatal("unknown controller model", "model", cfg.Controller.Model, "known", hardware.Models())
 		}
+		if p.Transport() == hardware.BackendESP32 {
+			log.Fatal("this controller model runs its own firmware (firmware/esp32), not access-controller", "model", cfg.Controller.Model)
+		}
 		profile = p
 	}
 

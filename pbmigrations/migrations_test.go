@@ -1,11 +1,14 @@
 package pbmigrations_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
 	"ganigeorgiev.com/pocketbase/pocketbase/tests"
+
+	"github.com/stone-age-io/access-control/internal/drivers/hardware"
 
 	// Side-effect import registers the schema + fixture migrations so the test
 	// app applies them in RunAllMigrations.
@@ -958,5 +961,19 @@ func TestEventIndexes(t *testing.T) {
 				t.Errorf("%s: index %q should have been dropped\ngot:\n%s", tc.collection, name, joined)
 			}
 		}
+	}
+}
+
+// The model select must hold every board that has a profile, or the console draws
+// a board that no controller can be saved as.
+func TestControllerModels(t *testing.T) {
+	controllers, err := newApp(t).FindCollectionByNameOrId("controllers")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := slices.Sorted(slices.Values(controllers.Fields.GetByName("model").(*core.SelectField).Values))
+	want := slices.Sorted(slices.Values(hardware.Models()))
+	if !slices.Equal(got, want) {
+		t.Errorf("controllers.model = %v, profiles = %v", got, want)
 	}
 }
