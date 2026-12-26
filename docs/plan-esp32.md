@@ -339,8 +339,7 @@ It is built in slices, each run on the board before the next:
    came back after a silence. **A real reader is still to be tried**, and with it
    the RS485 transceiver, which must switch direction by itself.
    With it, **the screen's blanking** (built): after 10 minutes it is lit for
-   only 10 seconds of each minute, since the button is hard to reach. Nobody has
-   looked at that yet.
+   only 10 seconds of each minute, since the button is hard to reach.
 
 The ESP-IDF app around the core. Each piece turns hardware or network into
 events, or effects into hardware or network:
