@@ -42,6 +42,15 @@ def ask(what, longest, shortest=0, prompt=input):
         print(f"  {shortest} to {longest} characters, please")
 
 
+def ask_file(what):
+    while True:
+        name = ask(what, 260).strip('"')
+        text = pathlib.Path(name).read_text(encoding="utf-8") if name else ""
+        if len(text.encode()) < 4000:  # what the board can keep under one key
+            return text
+        print("  too long: at most 4000 bytes")
+
+
 def main():
     settings = {
         "code": ask("Controller code, as in the console", 32, 1),
@@ -51,10 +60,12 @@ def main():
     }
     if settings["ssid"]:
         settings["wifi_pass"] = ask("WiFi password (not shown)", 63, 8, getpass.getpass)
-    settings["nats"] = ask("NATS server, host or host:port", 128, 1)
-    creds = ask("NATS .creds file (empty: none)", 260)
-    if creds:
-        settings["creds"] = pathlib.Path(creds.strip('"')).read_text(encoding="utf-8")
+    settings["nats"] = ask("NATS server, as tls://host:port (nats:// is NOT encrypted)", 128, 1)
+    while not settings["nats"].startswith(("tls://", "nats://")):
+        settings["nats"] = ask("  start it with tls:// or nats://", 128, 1)
+    if settings["nats"].startswith("tls://"):
+        settings["ca"] = ask_file("CA certificate, a .pem file (empty: the server has a public one)")
+    settings["creds"] = ask_file("NATS .creds file (empty: none)")
     write(sys.argv[1], settings)
     print("Done. The board has restarted with these settings.")
 

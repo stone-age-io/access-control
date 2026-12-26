@@ -298,8 +298,17 @@ It is built in slices, each run on the board before the next:
    flash, so a revocation made while it was off can take that long. If that is
    too slow, keep the last revision and start after it (below).
 
-   Still to do: TLS, which must come before a door (Phase 5), since card values
-   cross the network.
+   **TLS** (built): on for every server but one written as `nats://`. The
+   certificate must be for that name, in date, and signed by the CA given at
+   setup, or by a public one. On the F8, over WiFi, a server with another CA,
+   name or an expired certificate is refused, and so is one without TLS. A
+   handshake takes 1 s (1.5 s for a public certificate), taps stay under 35 ms
+   meanwhile, and a sync takes about 5 s.
+
+   nats-esp32 up to 3.0.1 has a hole here: the server asks for TLS in plain
+   text, and whoever took that out got the card values and the login in the
+   clear. **The board needs the version after it**, and is still pinned to
+   3.0.1 until that is released.
 5. **OSDP readers** (built): `Board.Bus` runs the core's OSDP machine, and
    `main/rs485.c` is the serial port. The board is always what the Linux
    controller calls `reader: both`: a portal's `reader_address` says whether it
@@ -400,7 +409,7 @@ behaves as on Linux, except what the parity decision leaves out.
 Decide these before the first board is installed: changing the partition table
 later needs a USB reflash on site.
 
-- **TLS** to the NATS server. The board connects without it today.
+- **TLS** to the NATS server: built, see Phase 4.
 - **Partitions:** two app slots for over-the-air updates, NVS, and the store.
 - **Flash encryption and secure boot.** The store holds every credential value
   (on Linux the cache file is `0600`). NATS credentials and OSDP keys go in

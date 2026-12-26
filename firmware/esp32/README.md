@@ -7,8 +7,7 @@ and what is still to do, is Phase 4 of
 
 **It is not ready for a door.** The controller runs, gets its policy over NATS,
 keeps it in flash, and polls OSDP card readers. But no real reader has been tried
-on it, and it connects to NATS without TLS, so card values cross the network
-unencrypted.
+on it, and what it keeps in flash is not encrypted (Phase 5).
 
 | File | What |
 |---|---|
@@ -46,6 +45,12 @@ password, and the NATS server and its `.creds` file (the role is
 [`access-controller`](../../contract/nats_roles/access-controller.yaml)). Leave the network empty to use the cable: a board uses one or the
 other, never both.
 
+Write the server as `tls://host:port`. Its certificate must be for that host, in
+date, and signed by a public CA or by the one whose `.pem` file you give. With
+`nats://` nothing is encrypted, card values included: only for a test. Give the
+server's `tls` block a `timeout: 10`, since the default of 2 s is close to what
+the board needs.
+
 WiFi must be 2.4 GHz, the name is case-sensitive, and the board needs its
 antenna. The screen shows the address, or why there is none: `WIFI NOT FOUND`, or
 the number of a
@@ -58,7 +63,9 @@ the network is back. The password and the NATS
 credentials are not encrypted in flash yet (Phase 5).
 
 The screen's fifth line is the NATS connection. `NATS REFUSES US` means the
-credentials are wrong or revoked. Its second line is the policy:
+credentials are wrong or revoked. `NATS TLS FAILED` means the server's certificate
+is not good (see above), or that it has no TLS. The board checks its dates too,
+so it cannot connect before it knows the time. The second line is the policy:
 
 | | |
 |---|---|

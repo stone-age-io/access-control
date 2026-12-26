@@ -5,6 +5,7 @@
 
 #include "control.h"
 #include "esp_app_desc.h"
+#include "esp_crt_bundle.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_random.h"
@@ -23,7 +24,7 @@ static const char *TAG = "nats";
 static NATS *client;
 static NATSService *service;
 static std::string url, bucket; // bucket: when the one our policy is from was made
-static std::atomic<bool> connected, refused, checked;
+static std::atomic<bool> connected, checked;
 static std::atomic<uint32_t> connects;
 
 // ---- Coming in ---------------------------------------------------------------
@@ -249,33 +250,47 @@ extern "C" void nats_open(const char *code, const char *location)
     if (nvs_open("acc", NVS_READONLY, &h) != ESP_OK) {
         return;
     }
-    std::string server = setting(h, "nats"), creds = setting(h, "creds");
+    std::string server = setting(h, "nats"), creds = setting(h, "creds"), ca = setting(h, "ca");
     bucket = setting(h, "bucket");
     nvs_close(h);
     if (server.empty() || code[0] == 0) {
         return;
     }
+    // Only nats:// goes without TLS, and it must be asked for.
+    size_t scheme = server.find("://");
+    bool secure = server.compare(0, 7, "nats://") != 0;
+    server.erase(0, scheme == std::string::npos ? 0 : scheme + 3);
     size_t colon = server.find(':');
     int port = colon == std::string::npos ? NATS_DEFAULT_PORT : atoi(server.c_str() + colon + 1);
     server.resize(colon == std::string::npos ? server.size() : colon);
-    url = "nats://" + server + ":" + std::to_string(port);
+    url = (secure ? "tls://" : "nats://") + server + ":" + std::to_string(port);
 
     out = xQueueCreate(256, sizeof(out_t *));
     replies = xQueueCreate(1, sizeof(char *));
-    client = new NATS(server.c_str(), port);
+    // The server's certificate must be for the name we connect to, in date, and
+    // signed by our CA, or by a public one if we were not given any.
+    nats_tls_config_t tls = {};
+    tls.enabled = secure;
+    tls.server_name = server.c_str(); // the client keeps its own copies
+    if (ca.empty()) {
+        tls.crt_bundle_attach = (void *)esp_crt_bundle_attach;
+    } else {
+        tls.ca_cert = ca.c_str();
+        tls.ca_cert_len = ca.size() + 1; // mbedTLS wants the terminator
+    }
+    client = new NATS(server.c_str(), port, NULL, NULL, &tls);
     if (!creds.empty() && !client->set_creds(creds.c_str())) {
         ESP_LOGE(TAG, "the credentials are no .creds file");
     }
     client->set_ping_interval(PING_MS);
     client->on_connect = []() {
         connects++;
-        refused = checked = false;
+        checked = false;
         connected = true;
         ESP_LOGI(TAG, "connected to %s", url.c_str());
     };
-    client->on_disconnect = [](nats_disconnect_reason_t why, const char *text) {
+    client->on_disconnect = [](nats_disconnect_reason_t, const char *text) {
         bool was = connected.exchange(false);
-        refused = why == NATS_DISCONNECT_AUTH;
         ESP_LOGW(TAG, "not connected: %s", text != NULL ? text : "");
         if (was) {
             hand_over(NATS_OFFLINE);
@@ -312,5 +327,15 @@ extern "C" uint32_t nats_reconnects(void) { return connects > 0 ? connects - 1 :
 
 extern "C" const char *nats_state(void)
 {
-    return client == NULL ? "NO NATS SERVER SET" : connected ? "NATS CONNECTED" : refused ? "NATS REFUSES US" : "NATS NOT CONNECTED";
+    if (client == NULL) {
+        return "NO NATS SERVER SET";
+    }
+    if (connected) {
+        return "NATS CONNECTED";
+    }
+    switch (client->last_error()) {
+    case NATS_ERR_AUTH_FAILED: return "NATS REFUSES US";
+    case NATS_ERR_TLS_CONNECTION_FAILED: return "NATS TLS FAILED";
+    default: return "NATS NOT CONNECTED";
+    }
 }
