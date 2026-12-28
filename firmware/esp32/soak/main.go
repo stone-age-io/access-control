@@ -546,7 +546,7 @@ func seed() {
 	at := hq.Items[0].ID
 	ctl := add("controllers", m{"code": board, "name": "KinCony F8 (soak)", "location": at, "model": "kincony-f8"})
 	always := add("schedules", m{"code": "soak-always", "name": "Always",
-		"windows": []m{{"days": []int{0, 1, 2, 3, 4, 5, 6}, "start": "00:00", "end": "23:59"}}})
+		"windows": []m{{"days": []int{1, 2, 3, 4, 5, 6, 7}, "start": "00:00", "end": "24:00"}}})
 	var docks []string
 	for i := 1; i <= 6; i++ {
 		docks = append(docks, add("portals", m{"code": fmt.Sprintf("dock-%d", i), "name": fmt.Sprintf("Dock %d", i), "type": "door",
