@@ -12,6 +12,13 @@ record for that period, and this file starts where the versioned releases do.
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-28
+
+**Before you upgrade a controller with a Pi5R8 relay board**, check the
+`lock_type` of its doors. Earlier versions drove that board backwards. If you set
+`lock_type` the wrong way round to make a door work, set it to the real lock type
+when you upgrade, or the door is unlocked at rest. Then test each door.
+
 ### Added
 
 - **A controller on an ESP32 board, the KinCony F8, in development.** It decides
@@ -45,9 +52,8 @@ record for that period, and this file starts where the versioned releases do.
   which kind they were.
 - **Pi5R8 relays were driven backwards.** The board's relays are active-low and
   the profile said active-high, so a strike was powered (unlocked) at idle, a
-  maglock was unpowered (unlocked), and a grant locked the door. If you set
-  `lock_type` the wrong way round to make a Pi5R8 door work, set it to the real
-  lock type when you upgrade that controller. Aux outputs were inverted too.
+  maglock was unpowered (unlocked), and a grant locked the door. Aux outputs were
+  inverted too, so check anything wired to one.
   Thanks to Jason Camp for the bench report.
 
 ## [0.8.0] - 2026-12-25
@@ -513,7 +519,8 @@ Also found in that audit:
 - **A database created before 2026-07-26**, when `cardholders` became an auth
   collection, cannot migrate onto this schema. Start from a fresh `pb_data`.
 
-[Unreleased]: https://github.com/stone-age-io/access-control/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/stone-age-io/access-control/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/stone-age-io/access-control/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/stone-age-io/access-control/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/stone-age-io/access-control/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/stone-age-io/access-control/compare/v0.6.0...v0.6.1

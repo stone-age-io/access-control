@@ -159,7 +159,7 @@ accessd is the only binary that creates these. Names come from config (see
 
 The stream's subjects are derived from `subjects.app`, so `serve` rewrites them
 to match on every boot. accessd sets only the name, subjects and storage, and no
-retention limits. The exception, after v0.8.0, is an account that refuses a stream without a
+retention limits. The exception, from v0.9.0, is an account that refuses a stream without a
 maximum size, such as Synadia Cloud: there a new bucket gets 64 MiB and a new
 stream 256 MiB, and one that exists keeps the size it has. A full `ACC_EVENTS`
 drops its oldest events, so a rebuild of `events` replays only what is left.
