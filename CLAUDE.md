@@ -854,7 +854,7 @@ width whether it holds 2 fields or 9, so columns line up across cards. Tailwind 
   (`internal/logger`); Prometheus metrics (`internal/metrics`) when `metrics.enabled` is set (off by default):
   accessd serves `/metrics` and `/api/ready` on its PocketBase port through the kit's `pbx`, and the controller on a
   side port at `metrics.address` (`:2114` in the example `controller.yaml`). The NATS connection, service discovery,
-  the version, readiness and the SPA/branding routes come from `stone-age-io/kit` v0.2.0 (`kit/pbx` v0.1.0).
+  the version, readiness and the SPA/branding routes come from `stone-age-io/kit` v0.4.0 (`kit/pbx` v0.1.0).
 - **Fail-safe everywhere**: dangling references, malformed values, not-yet-synced records, parse errors — all
   resolve to deny or "keep previous value," never to a grant or a crash.
 - Decision **reason codes** (`policy.go`) are stable strings that flow verbatim into events and the UI — treat

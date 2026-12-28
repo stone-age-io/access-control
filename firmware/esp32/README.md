@@ -114,6 +114,8 @@ Put the new firmware in the bucket, and tell the board its name:
 nats object add ACC_FIRMWARE
 ```
 
+On an account that requires a maximum size, such as Synadia Cloud, add `--max-bucket-size`.
+
 ```powershell
 nats object put ACC_FIRMWARE firmware/esp32/build/access_controller.bin --name f8-1.2.3
 ```

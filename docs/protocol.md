@@ -165,7 +165,7 @@ the `events` collection. That takes in the location-scoped fire
 literal `acc`, so it does not overlap a sibling stream rooted at another
 literal (`agents.>`, `kiosk.>`, `helpdesk.>`, …) on a shared account.
 
-The stream is created with CreateOrUpdate, so a deployment that ran an older
+The stream is created with CreateOrUpdate (after v0.8.0, 256 MiB when the account requires a maximum size), so a deployment that ran an older
 version picks up this subject at startup.
 
 ### Controller heartbeat

@@ -89,13 +89,13 @@ enrolled and where its identity is issued, and stone-access is what the device
 then does. A revoked Thing is a controller that stops working, with no second
 place to go and revoke it.
 
-`accessd` itself has no Thing, so give it a **`console-operator`** credential for
-the Northwind org (`console-dana`, `console-raj`) — it needs to create the
-`ACC_POLICY`/`ACC_STATUS` buckets and the `ACC_EVENTS` stream, which no
-device-shaped role grants. Worth knowing that this is a gap rather than a design:
-a central app is a participant too, and it ought to be enrolled like one.
+The platform's `demo-seed` creates no Thing for `accessd`. Apply
+[`contract/`](../../contract/README.md) and provision a Thing with its `accessd`
+role, as the platform's `demo/env` does (`ACCESS-01`). For a quick try, a
+**`console-operator`** credential for the Northwind org (`console-dana`,
+`console-raj`) also works.
 
-rule-router needs **publish on `acc.>`**, which the same `console-operator`
+rule-router needs **publish on `acc.>`**, which a `console-operator`
 credential covers. It stands in for many readers at once, so no single device
 role fits it.
 
