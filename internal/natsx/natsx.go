@@ -119,6 +119,13 @@ func (c *Conn) KVBinder(bucket string) func(context.Context) (jetstream.KeyValue
 	}
 }
 
+// Sizes for an account that refuses a stream without one, as Synadia Cloud does
+// (natsx.Sized). They count against its storage even while the stream is empty.
+const (
+	bucketMaxBytes = 64 << 20
+	streamMaxBytes = 256 << 20
+)
+
 // EnsureKVBucket returns the named KV bucket, creating it if it does not exist.
 // Only accessd (the policy writer/owner) should call this: it needs stream
 // create/update rights on the bucket. Read-only consumers use KVBucket.
@@ -126,9 +133,12 @@ func (c *Conn) EnsureKVBucket(ctx context.Context, bucket string) (jetstream.Key
 	ctx, cancel := context.WithTimeout(ctx, opTimeout)
 	defer cancel()
 
-	kv, err := c.JS.CreateOrUpdateKeyValue(ctx, jetstream.KeyValueConfig{
-		Bucket:      bucket,
-		Description: "stone-access policy mirror (one key per record)",
+	kv, err := kitnatsx.Sized(ctx, c.JS, "KV_"+bucket, bucketMaxBytes, func(maxBytes int64) (jetstream.KeyValue, error) {
+		return c.JS.CreateOrUpdateKeyValue(ctx, jetstream.KeyValueConfig{
+			Bucket:      bucket,
+			Description: "stone-access policy mirror (one key per record)",
+			MaxBytes:    maxBytes,
+		})
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to ensure KV bucket %q: %w", bucket, err)
@@ -160,11 +170,14 @@ func (c *Conn) EnsureStream(ctx context.Context, name string, subjs []string) (j
 	ctx, cancel := context.WithTimeout(ctx, opTimeout)
 	defer cancel()
 
-	stream, err := c.JS.CreateOrUpdateStream(ctx, jetstream.StreamConfig{
-		Name:        name,
-		Description: "stone-access audit events",
-		Subjects:    subjs,
-		Storage:     jetstream.FileStorage,
+	stream, err := kitnatsx.Sized(ctx, c.JS, name, streamMaxBytes, func(maxBytes int64) (jetstream.Stream, error) {
+		return c.JS.CreateOrUpdateStream(ctx, jetstream.StreamConfig{
+			Name:        name,
+			Description: "stone-access audit events",
+			Subjects:    subjs,
+			Storage:     jetstream.FileStorage,
+			MaxBytes:    maxBytes,
+		})
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to ensure stream %q: %w", name, err)

@@ -23,6 +23,10 @@ record for that period, and this file starts where the versioned releases do.
 - **`kincony-f8` as a controller model** in the console, with its relays and
   inputs. A migration adds it when `accessd` starts. `access-controller` refuses
   to start with this model, since the board runs its own firmware.
+- **`accessd` makes its two buckets and its event stream on Synadia Cloud**, and
+  on any account that refuses a stream without a maximum size. There, a new one
+  gets 64 MiB (bucket) or 256 MiB (stream), and one that exists keeps the size it
+  has. Everywhere else nothing changes.
 
 ### Changed
 
