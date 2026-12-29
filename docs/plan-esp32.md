@@ -459,6 +459,30 @@ later needs a USB reflash on site.
 A soak on a real door: days of taps, NATS outages, reboots, and power pulls,
 with the event stream checked against what happened at the door.
 
+**On a bench first** (done, December 2026): the F8 ran on WiFi with
+[the soak test](../firmware/esp32/soak/README.md), 1,002 cards and nothing wired
+to it. Two runs, of 12 and 52 hours without a restart:
+
+- About 14,600 taps while it was connected: every one decided as its policy said,
+  none missing, none twice.
+- 30 outages in the second run, of 10 seconds to 2 hours, refused or silent. It was
+  back within 3 s of the end of each, with the card changes made meanwhile. It lost
+  no connection by itself.
+- Free memory was level at 132 KB after the first few hours, through 31 reconnects. The
+  lowest it reached was 80 KB, during the update.
+- It never restarted by itself. After 52 hours, an update over NATS took 18 s, and
+  the board was back 9 s after that.
+
+The checker counted 1,410 wrong decisions on the Sunday. The board was right: the
+test's schedule left Sunday out (days are 1 to 7, not 0 to 6), and taps were allowed
+as soon as that was corrected. The soak was planned for three days, and ended early
+because nothing was changing any more. It says nothing about what takes weeks, such
+as a millisecond counter that overflows after 25 or 50 days: there is none in our
+code, but the libraries were not checked.
+
+Still to do: a day over TLS, then the real door, with its inputs, power pulls,
+Ethernet and an OSDP reader.
+
 ## Not building
 
 - **An SD card store.** Removable, unencrypted by default, and fragile on power

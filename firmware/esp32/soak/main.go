@@ -12,6 +12,9 @@
 //   - on SIGHUP, cuts it off twice and installs its own firmware again. Not by
 //     itself: that restarts the board, which would hide a slow leak.
 //
+// With SOAK_TLS_LISTEN it also offers the board TLS, as a NATS server does, on a
+// port of its own. Only the board's side is encrypted then.
+//
 // It logs to stdout, and keeps the score in summary.txt. "soak seed" fills an
 // empty accessd first.
 //
@@ -19,9 +22,11 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	crand "crypto/rand"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -63,7 +68,11 @@ func main() {
 		nats.MaxReconnects(-1), nats.RetryOnFailedConnect(true)))
 	active := cardStatus() == "active"
 	s.card = []change{{at: time.Now(), active: active}}
-	go s.relay()
+	go s.relay(os.Getenv("SOAK_LISTEN"), nil)
+	if at := os.Getenv("SOAK_TLS_LISTEN"); at != "" {
+		cert := must(tls.LoadX509KeyPair(os.Getenv("SOAK_TLS_CERT"), os.Getenv("SOAK_TLS_KEY")))
+		go s.relay(at, &tls.Config{Certificates: []tls.Certificate{cert}})
+	}
 	must(s.nc.Subscribe("acc.hq.heartbeat.ctrl."+board, func(*nats.Msg) { s.heartbeat() }))
 	s.watch()
 	go s.trouble()
@@ -118,8 +127,8 @@ func (s *soak) problem(format string, a ...any) {
 
 // ---- The relay ----------------------------------------------------------------
 
-func (s *soak) relay() {
-	l := must(net.Listen("tcp", os.Getenv("SOAK_LISTEN")))
+func (s *soak) relay(at string, secure *tls.Config) {
+	l := must(net.Listen("tcp", at))
 	for {
 		c := must(l.Accept())
 		s.mu.Lock()
@@ -132,12 +141,12 @@ func (s *soak) relay() {
 		case "refused":
 			c.Close()
 		case "":
-			go s.join(c)
+			go s.join(c, secure)
 		}
 	}
 }
 
-func (s *soak) join(c net.Conn) {
+func (s *soak) join(c net.Conn, secure *tls.Config) {
 	up, err := net.DialTimeout("tcp", upstream, 10*time.Second)
 	if err != nil {
 		log.Print("relay: ", err)
@@ -147,6 +156,14 @@ func (s *soak) join(c net.Conn) {
 	s.mu.Lock()
 	s.conns = append(s.conns, up)
 	s.mu.Unlock()
+	if secure != nil {
+		if c, err = encrypt(c, up, secure); err != nil {
+			log.Print("TLS: ", err)
+			c.Close()
+			up.Close()
+			return
+		}
+	}
 	pipe := func(to, from net.Conn, side string) {
 		buf := make([]byte, 32<<10)
 		for {
@@ -170,6 +187,25 @@ func (s *soak) join(c net.Conn) {
 	}
 	go pipe(up, c, "the board")
 	go pipe(c, up, "the server")
+}
+
+// encrypt starts TLS with the board the way a NATS server does: the server speaks
+// first, in plain text, and asks for TLS there.
+func encrypt(c, up net.Conn, secure *tls.Config) (net.Conn, error) {
+	c.SetDeadline(time.Now().Add(10 * time.Second))
+	up.SetReadDeadline(time.Now().Add(10 * time.Second))
+	info, err := bufio.NewReader(up).ReadString('\n') // nothing follows it until we answer
+	if err != nil {
+		return c, err
+	}
+	if _, err := io.WriteString(c, strings.Replace(info, "{", `{"tls_required":true,`, 1)); err != nil {
+		return c, err
+	}
+	t := tls.Server(c, secure)
+	err = t.Handshake()
+	c.SetDeadline(time.Time{})
+	up.SetReadDeadline(time.Time{})
+	return t, err
 }
 
 // lost notes that the connection went without our doing.
@@ -271,7 +307,10 @@ func (s *soak) health() {
 		Identity struct{ StartedAt time.Time }
 		Build    struct{ Revision string }
 		Board    struct{ FreeRAM, LowestRAM, FreePSRAM, ResetReason uint32 }
-		NATS     struct{ Reconnects int }
+		NATS     struct {
+			URL        string
+			Reconnects int
+		}
 	}
 	if err := json.Unmarshal(r.Data, &h); err != nil {
 		s.problem("health does not parse: %v", err)
@@ -290,8 +329,8 @@ func (s *soak) health() {
 		s.lowest = b.LowestRAM
 	}
 	s.lowest = min(s.lowest, b.LowestRAM)
-	s.report = fmt.Sprintf("%s, up %s, free RAM %d KB (lowest %d), free PSRAM %d KB, %d reconnects", h.Build.Revision,
-		time.Since(s.boot).Round(time.Minute), b.FreeRAM>>10, b.LowestRAM>>10, b.FreePSRAM>>10, h.NATS.Reconnects)
+	s.report = fmt.Sprintf("%s, up %s, free RAM %d KB (lowest %d), free PSRAM %d KB, %d reconnects to %s", h.Build.Revision,
+		time.Since(s.boot).Round(time.Minute), b.FreeRAM>>10, b.LowestRAM>>10, b.FreePSRAM>>10, h.NATS.Reconnects, h.NATS.URL)
 	log.Printf("health %d %d %d %d %d", int(time.Since(s.boot).Seconds()), b.FreeRAM, b.LowestRAM, b.FreePSRAM, h.NATS.Reconnects)
 }
 
