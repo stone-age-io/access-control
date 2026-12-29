@@ -480,8 +480,19 @@ because nothing was changing any more. It says nothing about what takes weeks, s
 as a millisecond counter that overflows after 25 or 50 days: there is none in our
 code, but the libraries were not checked.
 
-Still to do: a day over TLS, then the real door, with its inputs, power pulls,
-Ethernet and an OSDP reader.
+**Then over TLS**, for an hour, since only reconnecting is different there: the
+connection was cut 20 times in a row, twice over. The board was back in 2 to 3 s
+nearly every time (once 7 s at most), no decision was wrong or missing, and memory
+settled: nothing leaks. An update over TLS took 20 s.
+
+It did find that one reconnect left only 26 KB of internal memory free, where 66 KB
+is usual. The TLS buffers were there, and so are WiFi's, which can grow by about
+100 KB; which of them grew was not seen. TLS now keeps its buffers in PSRAM
+(`sdkconfig.defaults`). The same 20 cuts then left 90 KB at the least, and 132 KB
+between them, as without TLS.
+
+Still to do: the real door, with its inputs, power pulls, Ethernet and an OSDP
+reader.
 
 ## Not building
 

@@ -48,3 +48,6 @@ CONFIG_WAMR_INTERP_FAST=y
 # WAMR 2.4.0's ESP-IDF platform code is written against newlib. ESP-IDF 6.0
 # defaults to picolibc, where it does not compile.
 CONFIG_LIBC_NEWLIB=y
+
+# TLS keeps its buffers in PSRAM: WiFi needs the internal RAM.
+CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
