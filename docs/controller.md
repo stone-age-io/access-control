@@ -118,8 +118,9 @@ profile ([Supported Boards](hardware.md#1-supported-boards)):
 The KinCony F8 (`kincony-f8`) is not in this table: it runs
 [its own firmware](hardware.md#9-kincony-f8-esp32-s3), not this program.
 
-The process must be able to open these. The repo does not ship or document a
-service user, group or udev rule, so set access up to suit your image. The
+The process must be able to open these. The [installer](#running-as-a-service) puts
+its user in the groups `gpio`, `i2c` and `dialout`, which own them on Raspberry Pi OS.
+On another image, check that they do. The
 serial transport and both hardware drivers are Linux only.
 
 ### What stops it at boot
@@ -153,30 +154,51 @@ lost together or not at all. See
 
 ### Running as a service
 
-The repo ships **no** unit file or installer. Run the binary under your
-service manager with a restart policy, a working directory, and `SA_` env vars
-or a config path. The bindings snapshot (always written) and the offline cache
-default to the relative `./data/bindings.json` and `./data/policy-cache.json`,
-so the working directory matters.
+A release for Linux carries an installer. On the box, unpack the archive and run it
+from there:
 
-An example systemd unit, **not shipped with the repo**:
-
-```ini
-# /etc/systemd/system/access-controller.service (example only)
-[Unit]
-Description=stone-access edge controller
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-WorkingDirectory=/var/lib/access-controller
-ExecStart=/usr/local/bin/access-controller -config /etc/access-controller/controller.yaml
-Restart=always
-RestartSec=2
-
-[Install]
-WantedBy=multi-user.target
+```sh
+sudo ./install.sh
 ```
+
+The first time, it installs the program, a systemd service and an example config, and
+does not start it yet. Edit `/etc/access-controller/controller.yaml`, and then:
+
+```sh
+sudo systemctl enable --now access-controller
+```
+
+| What | Where |
+| :--- | :--- |
+| Program | `/usr/local/bin/access-controller` |
+| Config | `/etc/access-controller/controller.yaml` |
+| `SA_` variables, if any | `/etc/access-controller/env` |
+| Data: snapshot, cache, credentials from the platform | `/var/lib/access-controller` |
+| Log | `journalctl -u access-controller` |
+
+It runs as a user of its own, `access-controller`, which can write only to its data
+folder. Paths in the config are relative to that folder. So:
+
+- **A login from the platform:** set `credsFile: "data/creds/controller.creds"`, and
+  put `SA_PLATFORM_PASSWORD=...` in the `env` file for the first start. Remove it once
+  the box is connected.
+- **Your own `.creds` file:** the user must be able to read it.
+  `sudo install -m 640 -g access-controller my.creds /etc/access-controller/controller.creds`
+  copies it so, and `credsFile` is then that full path.
+
+**To update**, unpack the new release and run its `install.sh`. Your config stays. The
+controller restarts, so its doors do not answer for a few seconds. If the new version
+does not keep running for five seconds, the old one is put back. That does not notice
+a version that runs but cannot connect, so look at the box in the console afterwards.
+To go back by hand:
+
+```sh
+sudo mv /usr/local/bin/access-controller.old /usr/local/bin/access-controller
+sudo systemctl restart access-controller
+```
+
+The service does not wait for the network when the box starts, so a maglock is locked
+again as soon as possible, and it never gives up on restarting.
 
 `SIGINT` and `SIGTERM` stop it cleanly: the metrics and status servers shut
 down (5 s each), the readers and reconcilers stop, the hardware driver returns

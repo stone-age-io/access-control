@@ -5,6 +5,7 @@
 # interpreter named "bash\r", and the release runner fails with `bad interpreter`
 # naming env, which exists, rather than the carriage return, which is the problem.
 *.sh text eol=lf
+*.service text eol=lf
 
 # The console's source, and the build committed beside it. A production build is
 # a function of the source bytes, and carriage returns are bytes:

@@ -106,6 +106,9 @@ archives:
       - CHANGELOG.md
       - config/controller.yaml
       - docs/*.md
+      # The installer for Linux: see docs/controller.md.
+      - src: deploy/*
+        strip_parent: true
     name_template: >-
       access-controller_
       {{- .Version }}_

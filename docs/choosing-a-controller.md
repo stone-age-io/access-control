@@ -38,8 +38,8 @@ uses two inputs, so either one fits four such doors.
 | **Storage** | Flash for the policy: 32,768 cardholders, with one card each | A disk, and no fixed limit |
 | **Speed** | A tap at the door takes about 30 ms, and now and then 1 s | More headroom. At a door you will rarely notice |
 | **Operating system** | None | Linux, which you install, secure and update |
-| **Set up** | [`board-setup`](../firmware/esp32/README.md#set-a-board-up), over USB | Install the program, its config file and a service for it |
-| **Update** | [From the console](../firmware/esp32/README.md#update-a-board). It goes back by itself if the new firmware fails | By hand or with your own tools |
+| **Set up** | [`board-setup`](../firmware/esp32/README.md#set-a-board-up), over USB | [`install.sh`](controller.md#running-as-a-service) on the box, and a config file |
+| **Update** | [From the console](../firmware/esp32/README.md#update-a-board). It goes back by itself if the new firmware fails | `install.sh` of the new release, on the box. It goes back if the new version does not run, but not if it cannot connect |
 | **A relay that wears out** | Can be replaced | Repair or replace the board |
 
 ### One Pi board and several F8s

@@ -1,0 +1,27 @@
+# Installed by install.sh, which replaces it at every update. For your own changes
+# use: systemctl edit access-controller
+[Unit]
+Description=Access controller
+# It does not wait for the network: without it, the doors still work.
+After=network.target
+# Never give up on restarting.
+StartLimitIntervalSec=0
+
+[Service]
+User=access-controller
+# Where it keeps its data, and what paths in the config are relative to.
+StateDirectory=access-controller
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/access-controller
+# SA_ variables, if you have any.
+EnvironmentFile=-/etc/access-controller/env
+ExecStart=/usr/local/bin/access-controller -config /etc/access-controller/controller.yaml
+Restart=always
+RestartSec=2
+# It writes only to its data folder.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

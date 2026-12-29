@@ -12,6 +12,16 @@ record for that period, and this file starts where the versioned releases do.
 
 ## [Unreleased]
 
+### Added
+
+- **An installer for `access-controller` on Linux**, in its release archive.
+  `sudo ./install.sh` sets it up as a systemd service with a user of its own, and the
+  same command from a newer release updates it. If the new version does not keep
+  running, the old one is put back. If you already run it as a service, move your
+  config to `/etc/access-controller/controller.yaml` and your `data` folder to
+  `/var/lib/access-controller` first, and stop the old service. See
+  [Running as a service](docs/controller.md#running-as-a-service).
+
 ## [0.10.0] - 2026-12-28
 
 **When you upgrade**, apply the [`accessd` role](contract/nats_roles/accessd.yaml) to

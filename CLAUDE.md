@@ -116,6 +116,9 @@ note is the part that exists nowhere else.
 - **No ldflags.** The version is what `go build` stamps from the checkout's tag (the kit's `version.Build`), and `--version`
   and service discovery both read it. A dirty tree stamps `+dirty`, so the release builds the controller once and checks
   its `-version` against the tag before goreleaser publishes anything.
+- **`deploy/` is the Linux installer**, packed at the root of the access-controller archive: one script for the
+  first install and for updates. Its service never waits for the network and never stops restarting, on purpose:
+  a maglock is unlocked until the controller runs.
 - **The committed console is what ships.** goreleaser has no `before` hooks (the platform's builds its console there,
   because it tracks only a placeholder page). The release rebuilds `ui/` and fails if `internal/webui/public` differs,
   since a tag can land on a commit CI never passed.
