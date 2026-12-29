@@ -120,6 +120,10 @@ note is the part that exists nowhere else.
   because it tracks only a placeholder page). The release rebuilds `ui/` and fails if `internal/webui/public` differs,
   since a tag can land on a commit CI never passed.
 
+- **The ESP32 board's firmware is added by hand.** `firmware/esp32/release.ps1 vX.Y.Z` builds and signs it on the
+  maintainer's PC after the workflow is done, and prints the upload command. The signing key never goes to GitHub.
+  `firmware/esp32/dependencies.lock` is committed, so CI and the release build the same libraries.
+
 ## Architecture
 
 ### The decision is a pure function

@@ -1,0 +1,118 @@
+dependencies:
+  espressif/cjson:
+    component_hash: e788323270d90738662d66fffa910bfe1fba019bba087f01557e70c40485b469
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.0'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 1.7.19~2
+  espressif/esp_websocket_client:
+    component_hash: 5a1afd42ebf82269a50245fcc163c69e1b71b3c9d920836d8ddcc47cbadac398
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.0'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 1.9.0
+  espressif/w5500:
+    component_hash: f76a95ce7a6029cf93aa39d47067588b24263852031f11c71e5d192ad915ec07
+    dependencies:
+    - name: espressif/wiznet_common
+      registry_url: https://components.espressif.com
+      require: private
+      version: ^1.1.0
+    - name: idf
+      require: private
+      version: '>=6.0'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 2.0.1
+  espressif/wasm-micro-runtime:
+    component_hash: 04f25aad2896b5e906397a061d35cce560609bebd3913a4be7e365ecbf2dd9d6
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.1'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    targets:
+    - esp32
+    - esp32s3
+    - esp32c3
+    - esp32c6
+    - esp32p4
+    - esp32c5
+    version: 2.4.0~1
+  espressif/wiznet_common:
+    component_hash: c32814cb872f0dca09f0c97ab231f9264a65bacc13fab6baf65f71959269a73d
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.3'
+    source:
+      registry_url: https://components.espressif.com
+      type: service
+    version: 1.1.0
+  idf:
+    source:
+      type: idf
+    version: 6.0.3
+  joltwallet/littlefs:
+    component_hash: 98b5f96bcfbbfad65630fc3c47374e1b0da438c85432f76c7f4676010247576b
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.0'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 1.23.4
+  nats-esp32:
+    component_hash: 1ab92841d85a114268b7f291fcdc3391760e88c918242b20f472e6657b4801d7
+    dependencies:
+    - name: idf
+      version: '>=5.5'
+    - name: espressif/esp_websocket_client
+      public: true
+      version: '>=1.1.0'
+    - name: espressif/cjson
+      public: true
+      rules:
+      - if: idf_version >= 6.0.0
+      version: '>=1.7.18'
+    source:
+      git: https://github.com/stone-age-io/nats-esp32.git
+      path: .
+      type: git
+    version: 598a53777355cae834e46703c7b5f6ae142ed0d2
+  stone-esp32:
+    component_hash: 97d6ba429e39737f4194040ef3e582d867e6886f6a24a0c4b6327179cc5641f9
+    dependencies:
+    - name: idf
+      version: '>=5.5'
+    - git: https://github.com/stone-age-io/nats-esp32.git
+      name: nats-esp32
+      public: true
+      version: v3.0.2
+    source:
+      git: https://github.com/stone-age-io/stone-esp32.git
+      path: .
+      type: git
+    version: 23ccf8f8fb0657110e873974c890167642619866
+direct_dependencies:
+- espressif/w5500
+- espressif/wasm-micro-runtime
+- idf
+- joltwallet/littlefs
+- nats-esp32
+- stone-esp32
+manifest_hash: 49c16aba36abf9f1cb04e65213a046f34a12f2b7804d0bfea270f06092956ea5
+target: esp32s3
+version: 3.0.0

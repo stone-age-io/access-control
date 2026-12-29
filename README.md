@@ -374,3 +374,5 @@ Design record (in the repo, not on the wiki):
 - [`docs/plan-esp32.md`](docs/plan-esp32.md): the work plan for running the controller
   on an ESP32-S3 (KinCony F8 or B8) as a pure core in WebAssembly, and the spike
   behind it.
+- [`docs/plan-firmware.md`](docs/plan-firmware.md): the work plan for releasing that
+  board's firmware, setting a board up, and updating it from the console.

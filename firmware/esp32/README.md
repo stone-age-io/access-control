@@ -20,6 +20,7 @@ on it. What it keeps in flash is not encrypted, so it needs a locked enclosure.
 | `main/rs485.c` | the serial port for the card readers |
 | `main/clock.c` | the DS3231, and whether the time can be trusted |
 | `main/net.c` | WiFi or the wired port (W5500), DHCP and SNTP |
+| `release.ps1` | builds the firmware files of a release |
 | `setup.py` | gives a board its identity and network, over USB |
 | `main/screen.c` | the SSD1306 screen |
 
@@ -42,6 +43,25 @@ ESP-IDF 6.0 shell:
 ```powershell
 idf.py -C firmware/esp32 -p COM5 build flash monitor
 ```
+
+## Release it
+
+After the release workflow has finished for a tag, with that tag checked out, in an
+ESP-IDF shell:
+
+```powershell
+.\firmware\esp32\release.ps1 v1.2.3
+```
+
+It takes about 8 minutes. It makes a `factory` file for the first time, over USB, and
+an `update` file, both signed with your key. **Try both on a board**, then run the
+command it prints, which adds them to the GitHub release. To flash the first:
+
+```powershell
+esptool --chip esp32s3 --port COM5 write-flash 0x0 kincony-f8-v1.2.3-factory.bin
+```
+
+That also erases the board's settings, so run `setup.py` after it.
 
 ## Set a board up
 
