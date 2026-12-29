@@ -12,6 +12,8 @@ record for that period, and this file starts where the versioned releases do.
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-28
+
 **When you upgrade**, apply the [`accessd` role](contract/nats_roles/accessd.yaml) to
 NATS again if you want to update F8 boards from the console: it gained the
 `ACC_FIRMWARE` bucket. Without it everything else works, and the Firmware card says
@@ -25,7 +27,6 @@ what is missing. accessd adds one field to its database at the first start.
   `update` file on the page of any F8, and press Update on each board. The page shows
   the board's answer, and then its new version. Both need the `topology` capability
   and are in the change log.
-
 - **`board-setup`, a program that sets up a KinCony F8 over USB**, for Windows,
   macOS and Linux. It flashes the board, asks for its settings, and waits until the
   board is connected. It needs neither ESP-IDF nor Python, and replaces
@@ -545,7 +546,8 @@ Also found in that audit:
 - **A database created before 2026-07-26**, when `cardholders` became an auth
   collection, cannot migrate onto this schema. Start from a fresh `pb_data`.
 
-[Unreleased]: https://github.com/stone-age-io/access-control/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/stone-age-io/access-control/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/stone-age-io/access-control/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/stone-age-io/access-control/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/stone-age-io/access-control/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/stone-age-io/access-control/compare/v0.6.1...v0.7.0
