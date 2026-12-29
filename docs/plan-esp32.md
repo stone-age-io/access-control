@@ -275,8 +275,8 @@ It is built in slices, each run on the board before the next:
    that runs in the module. The firmware does what it asks. A script of 119
    calls (`internal/board/scenario.txt`) has the same effects in native Go, in
    the module on a PC, and on the F8.
-   With it, **WiFi and setup** (built): `setup.py` writes the identity and the
-   WiFi network to NVS over USB. On the F8, WiFi, DHCP and SNTP work: the time
+   With it, **WiFi and setup** (built): `board-setup` (at first a script,
+   `setup.py`) writes the identity and the WiFi network to NVS over USB. On the F8, WiFi, DHCP and SNTP work: the time
    comes within 5 s of the address, a board that starts without the time gets
    it, and a dropped connection is back in about 9 s. The wired port is still
    to be checked with a cable.

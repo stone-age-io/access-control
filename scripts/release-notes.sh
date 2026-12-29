@@ -66,6 +66,9 @@ but NATS (with JetStream), and both must use the same \`subjects.app\`.
   drives the locks and door inputs. One per box beside the doors;
   \`linux_arm64\` is the build for the KinCony CM4 and CM5 boards.
 
+\`board-setup\` is a tool for your PC. It puts the firmware on a KinCony F8 (ESP32)
+board over USB, and its settings.
+
 Each archive carries its annotated example config at the path the binary loads
 by default. It points at \`nats.example.com\` and names a creds file, so edit it
 before the first run. A new install has no console operator, so create one

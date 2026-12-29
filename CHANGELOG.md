@@ -12,6 +12,19 @@ record for that period, and this file starts where the versioned releases do.
 
 ## [Unreleased]
 
+### Added
+
+- **`board-setup`, a program that sets up a KinCony F8 over USB**, for Windows,
+  macOS and Linux. It flashes the board, asks for its settings, and waits until the
+  board is connected. It needs neither ESP-IDF nor Python, and replaces
+  `firmware/esp32/setup.py`. The board itself is still in development: do not put
+  it on a door yet.
+- **Signed firmware for the KinCony F8 in the release:** a `factory` file for the
+  first time, over USB, and an `update` file for
+  [updates over NATS](firmware/esp32/README.md#update-a-board). A board that runs
+  your own build accepts only your key, so flash it once with the factory file to
+  change to these.
+
 ## [0.9.0] - 2026-12-28
 
 **Before you upgrade a controller with a Pi5R8 relay board**, check the

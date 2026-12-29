@@ -1,4 +1,4 @@
-// The board's network: WiFi if setup.py gave it a network name, and the wired
+// The board's network: WiFi if board-setup gave it a network name, and the wired
 // port (a W5500) if not. Never both. The address comes from DHCP and the time
 // from SNTP.
 #pragma once

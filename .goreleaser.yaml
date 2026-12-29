@@ -1,9 +1,9 @@
 # Release configuration. Ported from the platform's, with two differences that
 # matter for this repo.
 #
-# TWO binaries, one archive each. accessd runs once per deployment and
+# TWO binaries and a small tool, one archive each. accessd runs once per deployment and
 # access-controller once per edge box; they share nothing but NATS, so they are
-# downloaded separately. Both ship for the same targets: linux/arm64 is the
+# downloaded separately. The tool, board-setup, sets up an ESP32 board over USB. All ship for the same targets: linux/arm64 is the
 # controller's hardware (KinCony CM4 and CM5), and the rest let either binary run
 # on a server or on a laptop for the demo, where the controller uses its mock
 # driver and NATS reader.
@@ -55,6 +55,19 @@ builds:
       - goos: windows
         goarch: arm64
 
+  - id: board-setup
+    main: ./cmd/board-setup
+    binary: board-setup
+    env:
+      - CGO_ENABLED=0
+    flags: [-trimpath]
+    ldflags: [-s -w]
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+    ignore:
+      - goos: windows
+        goarch: arm64
+
 archives:
   # Each archive carries its binary's annotated example config at the path the
   # binary loads by default, so `./accessd serve` run from the extracted
@@ -95,6 +108,21 @@ archives:
       - docs/*.md
     name_template: >-
       access-controller_
+      {{- .Version }}_
+      {{- .Os }}_
+      {{- .Arch }}
+
+  - id: board-setup
+    ids: [board-setup]
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    files:
+      - LICENSE
+      - firmware/esp32/README.md
+    name_template: >-
+      board-setup_
       {{- .Version }}_
       {{- .Os }}_
       {{- .Arch }}

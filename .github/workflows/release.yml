@@ -1,4 +1,4 @@
-# Cuts a release when a v* tag is pushed: both binaries cross-compiled by
+# Cuts a release when a v* tag is pushed: the binaries cross-compiled by
 # goreleaser, checksums, and a GitHub release whose body comes from CHANGELOG.md.
 #
 # No container image, unlike the platform's release. accessd needs a NATS server

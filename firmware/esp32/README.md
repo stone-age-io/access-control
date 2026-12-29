@@ -21,7 +21,6 @@ on it. What it keeps in flash is not encrypted, so it needs a locked enclosure.
 | `main/clock.c` | the DS3231, and whether the time can be trusted |
 | `main/net.c` | WiFi or the wired port (W5500), DHCP and SNTP |
 | `release.ps1` | builds the firmware files of a release |
-| `setup.py` | gives a board its identity and network, over USB |
 | `main/screen.c` | the SSD1306 screen |
 
 Make a signing key, once for all your boards. **Keep it safe and secret:** whoever
@@ -55,21 +54,24 @@ ESP-IDF shell:
 
 It takes about 8 minutes. It makes a `factory` file for the first time, over USB, and
 an `update` file, both signed with your key. **Try both on a board**, then run the
-command it prints, which adds them to the GitHub release. To flash the first:
-
-```powershell
-esptool --chip esp32s3 --port COM5 write-flash 0x0 kincony-f8-v1.2.3-factory.bin
-```
-
-That also erases the board's settings, so run `setup.py` after it.
+command it prints, which adds them to the GitHub release.
 
 ## Set a board up
 
+This needs no ESP-IDF and no Python, only two files of a
+[release](https://github.com/stone-age-io/access-control/releases): the
+`board-setup` program and the board's `factory` file. With the board on USB:
+
 ```powershell
-python firmware/esp32/setup.py COM5
+.\board-setup.exe kincony-f8-v1.2.3-factory.bin
 ```
 
-It asks for the controller code, the location, the WiFi network and its
+Without the file it only changes the settings, on a board that has our firmware.
+From a checkout it is `go run ./cmd/board-setup`. On Linux, your user must be
+allowed to use the serial port (mostly the `dialout` group).
+
+It asks for everything each time, writes it, and waits until the board is
+connected. It asks for the controller code, the location, the WiFi network and its
 password, the NATS server, and its login there (the role is
 [`access-controller`](../../contract/nats_roles/access-controller.yaml)). Leave the
 network empty to use the cable: a board uses one or the other, never both.
@@ -153,7 +155,7 @@ older version is installed as readily as a newer one, so give only trusted
 operators publish on `cmd.ctrl.*.update`.
 
 A board from before the two app slots needs a cable once: flash it, then run
-`setup.py` again.
+`board-setup` again.
 
 ## Test it on a board
 

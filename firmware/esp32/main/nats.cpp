@@ -177,7 +177,7 @@ extern "C" bool nats_status(const char *key, size_t key_len, const char *value, 
 
 // ---- Our login, from the platform ------------------------------------------------
 
-static StonePlatform platform; // without a url, the login is the .creds that setup.py wrote
+static StonePlatform platform; // without a url, the login is the .creds that board-setup wrote
 static std::string creds, our_code;
 static std::atomic<bool> no_login; // the platform gave none, last time we asked
 

@@ -107,7 +107,7 @@ with a key made for the run, and keeps nothing.
 ## Release
 
 Tag-driven, ported from the platform: pushing `vX.Y.Z` runs `.github/workflows/release.yml`, which cuts both binaries
-with goreleaser. Before tagging, promote `## [Unreleased]` in `CHANGELOG.md` to `## [X.Y.Z] - date`, open a fresh empty
+and `board-setup` (`cmd/board-setup`: flashes and sets up an ESP32 board over USB, from a PC) with goreleaser. Before tagging, promote `## [Unreleased]` in `CHANGELOG.md` to `## [X.Y.Z] - date`, open a fresh empty
 `[Unreleased]`, and update the compare links at the bottom. `scripts/release-notes.sh` builds the release body from that
 section and **refuses an empty one**, so a forgotten promotion fails before anything publishes (an `-rcN` tag reads
 `[Unreleased]` and ships as a prerelease). Entries are paragraphs for an integrator, not commit subjects: the upgrade

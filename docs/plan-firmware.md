@@ -1,6 +1,7 @@
 # Plan: firmware for people who do not build it
 
-> **Status: step 1 is built, but its files have not been on a board yet.** Like the other plans, this is a record of
+> **Status: steps 1 and 2 are built, and tried on the F8.** No release has them yet.
+> Step 3 is not built. Like the other plans, this is a record of
 > *why the work is scoped this way*. Delete it once the steps are done and the
 > reference docs cover them.
 
@@ -49,30 +50,32 @@ build flashes it over USB once, and signs with their own key from then on.
 also publish on `cmd.ctrl.*.update` and write the bucket can replace the firmware.
 It has a copy in a password manager.
 
-*Done when:* the F8 has been flashed from the factory file of a release candidate,
-and updated from its update file.
+Tried on the F8: a factory file over USB, then an update file over NATS (24 s). Both
+were test builds. *To do:* the same with the files of the next release, before they
+are uploaded.
 
 ## Step 2: the setup program
 
-`cmd/board-setup`, released for Windows, macOS and Linux like the other two.
+`cmd/board-setup` (built), released for Windows, macOS and Linux like the other two.
 
 ```
 board-setup kincony-f8-vX.Y.Z-factory.bin    flash a board and set it up
 board-setup                                  only change its settings
 ```
 
-It finds the board on USB, asks the same questions as `setup.py`, writes the
-settings, restarts the board, and reads its USB log until it says that it is
+It finds the board on USB, asks for the settings, writes
+them, restarts the board, and reads its USB log until it says that it is
 connected, or why not. Passwords are typed and not shown. They are never arguments
 and never stay in a file.
 
 It uses [`tinygo.org/x/espflasher`](https://pkg.go.dev/tinygo.org/x/espflasher),
 which flashes an ESP32-S3 and makes its settings partition, both in Go. It is
-before 1.0, so its version is pinned. **Try it on the F8 first:** if it does not
-work there, keep `setup.py` and stop this step.
+before 1.0, so its version is pinned.
 
-*Done when:* a board has been set up from a PC with neither Python nor ESP-IDF, once
-with a `.creds` file and once with the platform. Then `setup.py` is deleted.
+Tried on the F8 from Windows: the factory file with a `.creds` login (34 s), only the
+settings with the platform's login (12 s), and a wrong server, which it reports after
+2 minutes. `setup.py`, which it replaces, is deleted. *To do:* try it from Linux and
+macOS. It builds for both, but has only run on Windows.
 
 **Later, if typing proves to be a nuisance:** a button on the controller's page that
 downloads its code, location and app token in a file for the program to read. No

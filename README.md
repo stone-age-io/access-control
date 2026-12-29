@@ -147,7 +147,8 @@ access group changes what the next tap returns. See [Demo Data](demo/README.md).
 both binaries for Linux and macOS on amd64 and arm64, and Windows on amd64
 (`linux_arm64` is the controller build for the KinCony boards). Each archive holds its
 example config at the path the binary loads by default, plus the docs. What
-changed in each version is in [CHANGELOG.md](CHANGELOG.md).
+changed in each version is in [CHANGELOG.md](CHANGELOG.md). `board-setup`, for the
+same systems, [sets up a KinCony F8](firmware/esp32/README.md#set-a-board-up).
 `./accessd --version` and `./access-controller -version` report the build.
 
 ### accessd
