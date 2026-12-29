@@ -17,7 +17,10 @@ The design rationale for the driver layer is in the repo's `CLAUDE.md`.
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | KinCony Server-Mini (Pi CM4) | `kincony-server-mini` | native GPIO char device | 8 | 8 | pin map verified; polarity bench-item |
 | KinCony Pi5R8 (Pi CM5) | `kincony-pi5r8` | MCP23017 over I2C | 8 | 8 | pin map and polarity from KinCony config; relays 1–2 and IN1 bench-tested |
-| KinCony F8 (ESP32-S3) | `kincony-f8` | PCF8575 over I2C, by its own firmware | 8 | 8 | in development, not ready for a door |
+| KinCony F8 (ESP32-S3) | `kincony-f8` | PCF8575 over I2C, by its own firmware | 8 | 8 | relays bench-tested; inputs are a bench item |
+
+Finish the [bench checklist](#8-bench-checklist) before you use any of them on a
+door. Which to use is in [Choosing a Controller](choosing-a-controller.md).
 
 The first two run `access-controller` on Linux. Each supports three reader
 options: a simulated NATS reader (the default), a real OSDP reader on the
@@ -391,6 +394,8 @@ Before you trust a board in production, confirm on the bench:
   publishes the clear.
 - **Pi5R8 only.** Relays 3–8 and IN2–IN8, IN8 above all, and whether the ~50 ms
   poll latency is acceptable for REX and forced detection.
+- **F8 only.** All eight inputs, the wired network port, and a power cut with the
+  clock battery fitted: taps must work again before the network is back.
 - **OSDP.** The RS485 direction, credential format and secure-channel items in
   [§6](#osdp-bench-items).
 - **Physical state.** Each "verify on the bench" cell in
@@ -427,16 +432,11 @@ ways:
 | input 1–8 | IN1–IN8 | P0–P7 |
 | relay 1–8 | OUT1–OUT8 | P8–P15 |
 
-What differs from a Linux board:
+What else differs from a Linux board is in
+[Choosing a Controller](choosing-a-controller.md). For the wiring, know this:
 
 - **Readers** are always `both`: every portal takes taps over NATS, and one with
   a `reader_address` of 0 or more has an OSDP reader on the RS485 port too.
-- **The offline policy** is always kept, and is used for 72 hours.
-- **No time, no entry.** After a power cut it denies every tap until it knows the
-  time, from its clock's battery or the network. Exit buttons still work.
-- **At most 32,768 cardholders**, with one card each.
-- **No status page and no Prometheus metrics.** Its screen shows the state, and
-  it answers the [health request](controller.md#service-discovery-and-health).
 - **Each relay has a manual switch** that can only force it on. The firmware
   cannot see it: it opens a strike whatever the policy says, and keeps a maglock
   locked.
@@ -446,13 +446,13 @@ What differs from a Linux board:
 > Its flash is not encrypted. Whoever takes the board can read its card values
 > and logins, and whoever reaches its USB port can replace its firmware.
 
-Still to be tried on it: a real OSDP reader and the RS485 port, the wired network
-port, door contacts, and a real lock.
+What is still to be tried on it is in the [bench checklist](#8-bench-checklist).
 
 ---
 
 ## 10. Where to Go Next
 
+- Which board to use: [Choosing a Controller](choosing-a-controller.md)
 - What runs on each box, offline behaviour and its status page: [Edge Controller (access-controller)](controller.md)
 - The config keys that select a driver, model and reader: [Configuration Reference](configuration.md)
 - Tap, command and fire subjects and payloads: [Wire Protocol](protocol.md)

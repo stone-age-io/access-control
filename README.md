@@ -363,6 +363,8 @@ and running it again moves an organization to a newer contract.
   `audit_logs` change log.
 - **[Hardware & Readers](docs/hardware.md)**: physical I/O. Supported boards,
   pin maps, relay and input polarity, transports, and how to add a board.
+- **[Choosing a Controller](docs/choosing-a-controller.md)**: the ESP32 board
+  and the Raspberry Pi boards compared, and when to use which.
 - **[Demo Data](demo/README.md)**: dev and demo tooling around
   `accessd demo-seed`. rule-router rules that keep the event feed live, keeping
   the events in the history service, and the older PowerShell seed and

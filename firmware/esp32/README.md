@@ -5,9 +5,12 @@ for an ESP32-S3. The plan,
 and what is still to do, is Phase 4 of
 [plan-esp32.md](../../docs/plan-esp32.md#phase-4--the-board-shell).
 
-**It is not ready for a door.** The controller runs, gets its policy over NATS,
-keeps it in flash, and polls OSDP card readers. But no real reader has been tried
-on it. What it keeps in flash is not encrypted, so it needs a locked enclosure.
+The controller runs, gets its policy over NATS, keeps it in flash, and polls OSDP card
+readers. **Before you use it on a door**, finish the
+[bench checklist](../../docs/hardware.md#8-bench-checklist): its inputs and a real
+reader have not been tried yet. What it keeps in flash is not encrypted, so it needs
+a locked enclosure. How it compares with the Linux boards is in
+[Choosing a Controller](../../docs/choosing-a-controller.md).
 
 | File | What |
 |---|---|

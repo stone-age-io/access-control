@@ -29,8 +29,9 @@ what is missing. accessd adds one field to its database at the first start.
 - **`board-setup`, a program that sets up a KinCony F8 over USB**, for Windows,
   macOS and Linux. It flashes the board, asks for its settings, and waits until the
   board is connected. It needs neither ESP-IDF nor Python, and replaces
-  `firmware/esp32/setup.py`. The board itself is still in development: do not put
-  it on a door yet.
+  `firmware/esp32/setup.py`. Finish the
+  [bench checklist](docs/hardware.md#8-bench-checklist) before you use the board on a
+  door, as with the other boards.
 - **Signed firmware for the KinCony F8 in the release:** a `factory` file for the
   first time, over USB, and an `update` file for
   [updates over NATS](firmware/esp32/README.md#update-a-board). A board that runs

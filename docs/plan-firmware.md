@@ -143,5 +143,5 @@ for it.
 ## Order
 
 Step 1, then 2, then 3. Each is useful alone, and each can be the last. Steps 1 and 2
-need the F8 on USB. None of this makes the board ready for a door: that is still
+need the F8 on USB. None of this replaces the test on a real door: that is still
 [Phase 6](plan-esp32.md#phase-6--field-test).
