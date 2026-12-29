@@ -122,7 +122,7 @@ note is the part that exists nowhere else.
 
 - **The ESP32 board's firmware is added by hand.** `firmware/esp32/release.ps1 vX.Y.Z` builds and signs it on the
   maintainer's PC after the workflow is done, and prints the upload command. The signing key never goes to GitHub.
-  `firmware/esp32/dependencies.lock` is committed, so CI and the release build the same libraries.
+  Its libraries are pinned in `main/idf_component.yml`; `dependencies.lock` differs per OS, so it is not committed.
 
 ## Architecture
 
