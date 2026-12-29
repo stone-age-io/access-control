@@ -75,7 +75,7 @@ dependencies:
       type: service
     version: 1.23.4
   nats-esp32:
-    component_hash: 1ab92841d85a114268b7f291fcdc3391760e88c918242b20f472e6657b4801d7
+    component_hash: cd76c018272f060424bd94f2ead9c6664eb75af0d45645e70516d7c7b32a6258
     dependencies:
     - name: idf
       version: '>=5.5'
@@ -93,7 +93,7 @@ dependencies:
       type: git
     version: 598a53777355cae834e46703c7b5f6ae142ed0d2
   stone-esp32:
-    component_hash: 97d6ba429e39737f4194040ef3e582d867e6886f6a24a0c4b6327179cc5641f9
+    component_hash: 303777b22491f503a766e03943b7a43bcbeaeffef69f620d04a1a89b4416a02e
     dependencies:
     - name: idf
       version: '>=5.5'
