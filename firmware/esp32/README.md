@@ -20,7 +20,7 @@ on it. What it keeps in flash is not encrypted, so it needs a locked enclosure.
 | `main/rs485.c` | the serial port for the card readers |
 | `main/clock.c` | the DS3231, and whether the time can be trusted |
 | `main/net.c` | WiFi or the wired port (W5500), DHCP and SNTP |
-| `release.ps1` | builds the firmware files of a release |
+| `release.ps1`, `release.sh` | builds the firmware files of a release, on Windows or Linux |
 | `main/screen.c` | the SSD1306 screen |
 
 Make a signing key, once for all your boards. **Keep it safe and secret:** whoever
@@ -33,10 +33,11 @@ espsecure generate-signing-key --version 2 --scheme rsa3072 firmware/esp32/signi
 ```
 
 Build the module first (its script says what it needs), then the app from an
-ESP-IDF 6.0 shell:
+ESP-IDF 6.0 shell. The script is for bash: on Windows, use the one that comes with
+Git, as here:
 
 ```powershell
-.\firmware\esp32\build-module.ps1
+& "C:\Program Files\Git\bin\bash.exe" firmware/esp32/build-module.sh
 ```
 
 ```powershell
@@ -46,11 +47,20 @@ idf.py -C firmware/esp32 -p COM5 build flash monitor
 ## Release it
 
 After the release workflow has finished for a tag, with that tag checked out, in an
-ESP-IDF shell:
+ESP-IDF shell. On Linux:
+
+```bash
+firmware/esp32/release.sh v1.2.3
+```
+
+On Windows:
 
 ```powershell
 .\firmware\esp32\release.ps1 v1.2.3
 ```
+
+It signs with `signing-key.pem`, so on another PC first put your key in
+`firmware/esp32`.
 
 It takes about 8 minutes. It makes a `factory` file for the first time, over USB, and
 an `update` file, both signed with your key. **Try both on a board**, then run the

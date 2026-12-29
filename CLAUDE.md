@@ -97,7 +97,7 @@ out with mixed endings, which git classes as binary and so never normalizes on c
 predates that rule, re-check out `ui/` and `internal/webui/public` before building.
 
 A second CI job, **wasm-conformance**, builds the ESP32 board's module (`internal/core` and `internal/board`) with
-TinyGo (`firmware/esp32/build-module.ps1`, under pwsh). It fails if the WASM build and native Go differ on any line of
+TinyGo (`firmware/esp32/build-module.sh`). It fails if the WASM build and native Go differ on any line of
 the fixture (`spike/wamr/fixture`: taps, then door, command and aux events through `spike/wamr/events`) or any call of
 `internal/board/scenario.txt` (the board's whole controller; `go test ./internal/board -update` writes its effects
 again, so read the diff). Code the board builds may not import nats.go, and a new repo import in it must be added to
@@ -120,8 +120,8 @@ note is the part that exists nowhere else.
   because it tracks only a placeholder page). The release rebuilds `ui/` and fails if `internal/webui/public` differs,
   since a tag can land on a commit CI never passed.
 
-- **The ESP32 board's firmware is added by hand.** `firmware/esp32/release.ps1 vX.Y.Z` builds and signs it on the
-  maintainer's PC after the workflow is done, and prints the upload command. The signing key never goes to GitHub.
+- **The ESP32 board's firmware is added by hand.** `firmware/esp32/release.ps1 vX.Y.Z` (on Linux `release.sh`, the same
+  steps) builds and signs it on the maintainer's PC after the workflow is done, and prints the upload command. The signing key never goes to GitHub.
   Its libraries are pinned in `main/idf_component.yml`; `dependencies.lock` differs per OS, so it is not committed.
 
 ## Architecture

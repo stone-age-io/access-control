@@ -246,14 +246,14 @@ different reason for any tap. Extend the fixture to door, command and timer
 events as Phase 2 makes them events.
 
 TinyGo 0.41.1 supports Go up to 1.26 and `go.mod` says 1.27, so the job builds
-from a temporary copy with a 1.26 `go.mod`, as `firmware/esp32/build-module.ps1`
+from a temporary copy with a 1.26 `go.mod`, as `firmware/esp32/build-module.sh`
 does. Drop that step once TinyGo supports 1.27.
 
 A `firmware` job then builds the whole ESP-IDF app around that module, signed
 with a key made for the run. It keeps nothing: no release carries the firmware.
 
 Done: the `wasm-conformance` job in `ci.yml` installs TinyGo and wasm-opt
-(pinned), runs `build-module.ps1` under pwsh, writes the fixture with native Go,
+(pinned), runs `build-module.sh`, writes the fixture with native Go,
 and plays it through the TinyGo build in wazero, memory capped at 8 MB. Besides
 the taps, the fixture holds a script of events that `spike/wamr/events` plays
 against the core the same way in both builds: grants, forced and held-open

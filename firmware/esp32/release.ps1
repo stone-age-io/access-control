@@ -1,10 +1,13 @@
+# On Windows. On Linux use release.sh. Both take the same steps, so change them
+# together.
+#
 # Builds the two firmware files of a release, signed with signing-key.pem:
 #
 #   .\firmware\esp32\release.ps1 v1.2.3
 #
 # Run it in an ESP-IDF shell, with that tag checked out. It uploads nothing: it
 # ends with the command that does, so that the same files can be tried on a board
-# first. What the module's build needs is in build-module.ps1.
+# first. What the module's build needs is in build-module.sh.
 param([Parameter(Mandatory)][string]$Version)
 
 $ErrorActionPreference = "Stop"
@@ -22,7 +25,7 @@ if (git -C $root status --porcelain --untracked-files=no) { throw "there are cha
 if ((git -C $root tag --points-at HEAD) -notcontains $Version) { throw "$Version is not checked out" }
 
 # The module, and that it decides what native Go decides.
-& (Join-Path $PSScriptRoot "build-module.ps1")
+& (Join-Path (git --exec-path) "../../../bin/bash.exe") "$root/firmware/esp32/build-module.sh"; Check "the module"
 Push-Location $root
 try {
     go run ./spike/wamr/fixture -out spike/wamr/fixture.txt; Check "the fixture"

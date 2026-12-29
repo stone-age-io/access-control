@@ -25,7 +25,8 @@ questions. After that, updates are a button in the console.
 
 ## Step 1: signed firmware in each release
 
-A script (built), [`firmware/esp32/release.ps1 vX.Y.Z`](../firmware/esp32/release.ps1),
+A script (built), [`firmware/esp32/release.ps1 vX.Y.Z`](../firmware/esp32/release.ps1), or
+`release.sh` on Linux,
 run after the release workflow has finished. It takes about 8 minutes, and:
 
 1. stops unless the checkout is clean and at that tag;

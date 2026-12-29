@@ -175,7 +175,7 @@ go run ./spike/wamr/fixture -out spike/wamr/fixture.txt
 2. Build the module with TinyGo:
 
 ```powershell
-.\firmware\esp32\build-module.ps1
+& "C:\Program Files\Git\bin\bash.exe" firmware/esp32/build-module.sh
 ```
 
 TinyGo 0.41.1 supports Go up to 1.26 and this repo's `go.mod` says 1.27, so
