@@ -291,7 +291,10 @@ func (m *module) play(line string) {
 	case "health":
 		m.write("nats://test", "v1")
 		m.call("health", 1, 0, 11, 2, 1, 2, 3, 4)
-	case "tick", "resend", "heartbeat":
+	case "heartbeat":
+		m.write("v1", "")
+		m.call("heartbeat", 2)
+	case "tick", "resend":
 		m.call(call)
 	default:
 		log.Fatalf("unknown call %q", line)

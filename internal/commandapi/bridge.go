@@ -18,6 +18,9 @@
 // disarm), so it rides the policy KV via the mirror like any other config, not a
 // RAM override. Because these are custom-route app.Save() writes, they do NOT trip
 // the changelog `*Request` hooks, so each writes its own audit_logs row.
+//
+// The firmware routes (firmware.go) are the one request that waits for a reply, and
+// need `topology`, not `command`.
 package commandapi
 
 import (
@@ -28,16 +31,16 @@ import (
 
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
 	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
-	"github.com/nats-io/nats.go"
 	"github.com/stone-age-io/access-control/internal/authz"
 	"github.com/stone-age-io/access-control/internal/logger"
+	"github.com/stone-age-io/access-control/internal/natsx"
 	"github.com/stone-age-io/access-control/internal/policy"
 	"github.com/stone-age-io/access-control/internal/subjects"
 )
 
 type bridge struct {
 	app  core.App
-	nc   *nats.Conn
+	nc   *natsx.Conn
 	subj subjects.Subjects
 	log  *logger.Logger
 }
@@ -54,7 +57,7 @@ type bridge struct {
 // relying on a field lookup coming up empty. Badge-holder remote unlock is a
 // separate route in internal/badgeapi, authorized by policy.Decide rather than by
 // capability.
-func Register(se *core.ServeEvent, nc *nats.Conn, subj subjects.Subjects, log *logger.Logger) {
+func Register(se *core.ServeEvent, nc *natsx.Conn, subj subjects.Subjects, log *logger.Logger) {
 	b := &bridge{app: se.App, nc: nc, subj: subj, log: log.With("component", "commandapi")}
 	se.Router.POST("/api/portals/{id}/grant", b.grant).Bind(authz.RequireOperatorAuth())
 	se.Router.POST("/api/portals/{id}/posture", b.posture).Bind(authz.RequireOperatorAuth())
@@ -63,6 +66,7 @@ func Register(se *core.ServeEvent, nc *nats.Conn, subj subjects.Subjects, log *l
 	se.Router.POST("/api/areas/{id}/arm", b.arm).Bind(authz.RequireOperatorAuth())
 	se.Router.POST("/api/areas/{id}/disarm", b.disarm).Bind(authz.RequireOperatorAuth())
 	se.Router.POST("/api/areas/{id}/arm-clear", b.armClear).Bind(authz.RequireOperatorAuth())
+	b.registerFirmware(se)
 }
 
 // grant publishes a momentary grant (cmd.grant) for a portal.
@@ -289,7 +293,7 @@ func (b *bridge) publish(subject string, payload map[string]any) error {
 	if err != nil {
 		return err
 	}
-	return b.nc.Publish(subject, data)
+	return b.nc.NC.Publish(subject, data)
 }
 
 // actor returns the authenticated user's email (the route requires auth, so

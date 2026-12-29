@@ -423,10 +423,13 @@ func start(codeLen, locationLen, appLen uint32) int32 {
 //go:wasmexport ready
 func ready() int32 { return flag(ctl != nil && ctl.Ready()) }
 
+// heartbeat publishes that the board is alive. The firmware's version is in the
+// buffer.
+//
 //go:wasmexport heartbeat
-func heartbeat() {
-	if ctl != nil {
-		ctl.Heartbeat()
+func heartbeat(versionLen uint32) {
+	if ctl != nil && versionLen <= uint32(len(buf)) {
+		ctl.Heartbeat(string(buf[:versionLen]))
 	}
 }
 

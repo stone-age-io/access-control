@@ -116,6 +116,8 @@ export interface Controller extends BaseRecord {
   /** Liveness, written by accessd from heartbeats (M4); not mirrored to KV. */
   last_seen: string
   status: ControllerStatus | ''
+  /** The build it runs, from its last heartbeat; empty if it is too old to say. */
+  version: string
   /** Email opted-in operators (users.notify) when this controller goes offline. */
   notify_offline: boolean
   expand?: { location?: Location }

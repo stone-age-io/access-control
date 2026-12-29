@@ -12,7 +12,19 @@ record for that period, and this file starts where the versioned releases do.
 
 ## [Unreleased]
 
+**When you upgrade**, apply the [`accessd` role](contract/nats_roles/accessd.yaml) to
+NATS again if you want to update F8 boards from the console: it gained the
+`ACC_FIRMWARE` bucket. Without it everything else works, and the Firmware card says
+what is missing. accessd adds one field to its database at the first start.
+
 ### Added
+
+- **Each controller's version in the console**, on its page and in the list. It comes
+  with the heartbeat, so a controller shows none until it is upgraded too.
+- **Firmware updates for the KinCony F8 from the console.** Upload a release's
+  `update` file on the page of any F8, and press Update on each board. The page shows
+  the board's answer, and then its new version. Both need the `topology` capability
+  and are in the change log.
 
 - **`board-setup`, a program that sets up a KinCony F8 over USB**, for Windows,
   macOS and Linux. It flashes the board, asks for its settings, and waits until the

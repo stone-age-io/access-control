@@ -10,7 +10,7 @@ Two Go binaries plus a Vue 3 management UI:
 
 - **`accessd`** (`cmd/accessd`) — central system of record. Embeds PocketBase (control plane + schema),
   mirrors the policy graph to NATS KV (one key per record), runs the JetStream audit consumer, runs the
-  controller-health monitor (heartbeats → `controllers.last_seen`/`status`), runs the **notification
+  controller-health monitor (heartbeats → `controllers.last_seen`/`status`/`version`), runs the **notification
   sink** (`internal/notify`) — a *second*, independent durable on ACC_EVENTS that emails on alarm/fire and
   controller-offline (`DeliverNew`, always on but config-free and inert unless opted in: an alarm source sets
   `portals`/`areas.notify_on_alarm`, `locations.notify_fire` or `controllers.notify_offline`, **and** an operator
@@ -726,7 +726,8 @@ denied-tap indexes, each composite ending in its sort's tiebreak column; `175000
 Then `1750000050` (`cardholders.checked_in_at` + `checked_in_location`, whether a visitor is on site and where; no
 cascade, so deleting a site leaves its visitors on the list). Then `1750000051` (`controllers.model` gains
 `kincony-f8`, the ESP32 board: its profile in `internal/drivers/hardware` exists for the console only, its firmware is
-`firmware/esp32`, and `access-controller` refuses the model).
+`firmware/esp32`, and `access-controller` refuses the model). Then `1750000052` (`controllers.version`, the build a
+controller runs, from its heartbeat).
 The dev fixtures `1750000010` (now an empty no-op; it seeded the `admin@local.dev` operator) and `1750000014`
 (seeded portals set NATS-only, `reader_address = -1`) sit among these, both guarded to touch only the seeded fixture.
 
@@ -753,7 +754,8 @@ authenticated request", so the badge tier below cannot inherit it; only writes a
 gated. Two enforcement points share `permissions`: **collection rules** (migration `1750000016`, the real boundary
 — rule form is `@request.auth.permissions ~ "x"`, JSON-LIKE not `?=`, exact only because capability names are
 pairwise non-substring) and **`authz.RequireCapability`** on accessd's custom routes (every `internal/commandapi`
-route — grant/posture/output, area arm/disarm/arm-clear, event ack — needs `command`; `internal/modelsapi`'s
+route — grant/posture/output, area arm/disarm/arm-clear, event ack — needs `command`, except the ESP32 firmware's upload
+and update, which need `topology`; `internal/modelsapi`'s
 `/api/models` and `internal/simulateapi`'s
 `/api/simulate` need only operator auth). Every operator route binds **`authz.RequireOperatorAuth()`**, never bare
 `apis.RequireAuth()`: bare RequireAuth admits *any* auth collection (`/api/simulate` is a decision oracle over the

@@ -449,7 +449,7 @@ posture, posture source or held flag changes. Value shapes are in
 
 ### Heartbeat
 
-The heartbeat publishes `{"code","location","ts"}` to
+The heartbeat publishes `{"code","location","ts","version"}` to
 `acc.{location}.heartbeat.ctrl.{code}` over core NATS. The subject sits
 on the `heartbeat` channel, outside `evt`, so `ACC_EVENTS` never stores it. accessd updates
 the `controllers` record from it and marks the box offline after

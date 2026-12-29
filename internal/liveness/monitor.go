@@ -131,19 +131,23 @@ func (mon *Monitor) onHeartbeat(msg *nats.Msg) {
 		mon.log.Warn("unrecognized heartbeat subject", "subject", msg.Subject)
 		return
 	}
-	if err := mon.markOnline(code); err != nil {
+	var body struct {
+		Version string `json:"version"`
+	}
+	_ = json.Unmarshal(msg.Data, &body) // an older controller sends no version
+	if err := mon.markOnline(code, body.Version); err != nil {
 		mon.log.Error("failed to record heartbeat", "code", code, "error", err)
 	}
 }
 
-// markOnline stamps a controller's last_seen and flips it online. An unknown code
+// markOnline stamps a controller's last_seen and version and flips it online. An unknown code
 // (a box reporting in that is not registered, or codes drifted) is counted and
 // skipped — never auto-created, fail-safe.
 //
 // Every heartbeat writes last_seen, but only a real status change emits an event:
 // the status is set unconditionally (cheap, and it self-heals a drifted value), so
 // the transition has to be read off the record BEFORE the Set.
-func (mon *Monitor) markOnline(code string) error {
+func (mon *Monitor) markOnline(code, version string) error {
 	rec, err := mon.app.FindFirstRecordByData("controllers", "code", code)
 	if err != nil {
 		mon.m.IncHeartbeatReceived("unknown")
@@ -153,6 +157,7 @@ func (mon *Monitor) markOnline(code string) error {
 	transitioned := rec.GetString("status") != statusOnline
 	rec.Set("last_seen", types.NowDateTime())
 	rec.Set("status", statusOnline)
+	rec.Set("version", version)
 	if err := mon.app.Save(rec); err != nil {
 		mon.m.IncHeartbeatReceived("error")
 		return err

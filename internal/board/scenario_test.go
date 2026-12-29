@@ -103,7 +103,7 @@ func (p *player) play(t *testing.T, line string) []string {
 	case "msg":
 		p.b.Message(a, []byte(b))
 	case "heartbeat":
-		p.b.Heartbeat()
+		p.b.Heartbeat("v1")
 	case "health":
 		p.add("health %s", p.b.Health(report.NATSStatus{Connected: true, URL: "nats://test"}, "v1",
 			report.Board{FreeRAM: 1, LowestRAM: 2, FreePSRAM: 3, ResetReason: 4}))

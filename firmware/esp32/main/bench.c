@@ -141,7 +141,7 @@ static void play(char *line)
     } else if (strcmp(call, "tick") == 0) {
         core_tick();
     } else if (strcmp(call, "heartbeat") == 0) {
-        core_heartbeat();
+        core_heartbeat("v1");
     } else if (strcmp(call, "health") == 0) {
         core_health(true, 0, "nats://test", "v1");
     } else if (strcmp(call, "set") == 0) {

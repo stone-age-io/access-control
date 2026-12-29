@@ -40,6 +40,7 @@ const columns: Column<Controller>[] = [
   { key: 'name', label: 'Name' },
   { key: 'expand.location.code', label: 'Location' },
   { key: 'model', label: 'Model' },
+  { key: 'version', label: 'Version' },
   { key: 'status', label: 'Status' },
   { key: 'last_seen', label: 'Last seen' },
 ]
@@ -118,6 +119,9 @@ onMounted(reload)
         <template #card-model="{ item }">
           <SoftBadge class="font-mono">{{ item.model || '-' }}</SoftBadge>
         </template>
+
+        <template #cell-version="{ item }"><span class="font-mono text-xs">{{ item.version || '-' }}</span></template>
+        <template #card-version="{ item }"><span class="font-mono text-xs">{{ item.version || '-' }}</span></template>
 
         <template #cell-status="{ item }">
           <SoftBadge :tone="item.status === 'online' ? 'success' : 'neutral'" dot>{{ item.status || 'unknown' }}</SoftBadge>

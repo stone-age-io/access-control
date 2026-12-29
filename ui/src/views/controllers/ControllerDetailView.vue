@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { pb } from '@/utils/pb'
 import { useToast } from '@/composables/useToast'
@@ -16,6 +16,7 @@ import RecordMeta from '@/components/ui/RecordMeta.vue'
 import RelationList from '@/components/ui/RelationList.vue'
 import ControllerIOMap from '@/components/ui/ControllerIOMap.vue'
 import SoftBadge from '@/components/ui/SoftBadge.vue'
+import ControllerFirmware from './ControllerFirmware.vue'
 
 const router = useRouter()
 const route = useRoute()
@@ -58,6 +59,17 @@ async function load() {
   }
 }
 
+// Its status and version change by themselves: an update shows here once it is done.
+let unsub: (() => void) | undefined
+async function subscribe() {
+  unsub = await pb.collection('controllers').subscribe<Controller>(recordId, (e) => {
+    if (e.action === 'update' && record.value) {
+      const { status, version, last_seen } = e.record
+      Object.assign(record.value, { status, version, last_seen })
+    }
+  })
+}
+
 async function handleDelete() {
   if (!record.value) return
   const confirmed = await confirm({
@@ -80,7 +92,11 @@ async function handleDelete() {
   }
 }
 
-onMounted(load)
+onMounted(async () => {
+  await load()
+  await subscribe()
+})
+onBeforeUnmount(() => unsub?.())
 </script>
 
 <template>
@@ -113,6 +129,7 @@ onMounted(load)
         <DataField label="Model">
           <SoftBadge class="font-mono">{{ record.model || '—' }}</SoftBadge>
         </DataField>
+        <DataField label="Version"><span class="font-mono text-sm">{{ record.version || '—' }}</span></DataField>
         <DataField label="Status">
           <SoftBadge :tone="record.status === 'online' ? 'success' : 'neutral'" dot>{{ record.status || 'unknown' }}</SoftBadge>
         </DataField>
@@ -122,6 +139,8 @@ onMounted(load)
         </DataField>
       </div>
     </BaseCard>
+
+    <ControllerFirmware v-if="record.model === 'kincony-f8'" :controller="record" />
 
     <ControllerIOMap :profile="profile" :io="io" />
 

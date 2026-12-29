@@ -76,19 +76,3 @@ func TestCredsFileOverCable(t *testing.T) {
 		"code": "F8-1", "location": "hq", "app": "door", "nats": "tls://n:4222", "creds": creds, "ca": ca,
 	})
 }
-
-func TestFactoryVersion(t *testing.T) {
-	app := make([]byte, 4096)
-	app[0] = 0xE9
-	copy(app[48:], "v1.2.3")
-	copy(app[80:], project)
-	if v, err := factoryVersion(append(make([]byte, appOffset), app...)); v != "v1.2.3" || err != nil {
-		t.Errorf("factory file: %q, %v", v, err)
-	}
-	if _, err := factoryVersion(app); err == nil || !strings.Contains(err.Error(), "update file") {
-		t.Errorf("update file: %v", err)
-	}
-	if _, err := factoryVersion([]byte("something else")); err == nil {
-		t.Error("something else was accepted")
-	}
-}

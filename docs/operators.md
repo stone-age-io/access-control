@@ -177,6 +177,8 @@ accessd's own routes do not go through a collection, so each binds
 | `POST /api/aux-outputs/{id}/output` | `command` | drive an aux output → `cmd.output` |
 | `POST /api/events/{id}/ack` | `command` | acknowledge an alarm/fire (sets ack fields; also stops [`internal/repage`](../internal/repage)'s reminder emails) |
 | `POST /api/areas/{id}/arm` · `/disarm` · `/arm-clear` | `command` | set/clear an area's durable `arm_override` |
+| `POST /api/firmware` | `topology` | upload firmware for ESP32 boards → `ACC_FIRMWARE` |
+| `POST /api/controllers/{id}/update` | `topology` | install it on one board → `cmd.ctrl.{code}.update` |
 | `GET /api/models` | any operator | hardware-model catalogue (relay/input counts and labels per controller model) for the I/O map and index pickers |
 | `POST /api/simulate` | any operator | access simulator; a decision oracle, so operator-only |
 | `POST /api/badge/visitors` | `enroll` | mint a visitor: cardholder + time-bound credential, in one transaction |

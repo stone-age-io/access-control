@@ -1,9 +1,8 @@
 # Plan: firmware for people who do not build it
 
-> **Status: steps 1 and 2 are built, and tried on the F8.** No release has them yet.
-> Step 3 is not built. Like the other plans, this is a record of
-> *why the work is scoped this way*. Delete it once the steps are done and the
-> reference docs cover them.
+> **Status: all three steps are built, and tried on the F8.** No release has them
+> yet. Like the other plans, this is a record of *why the work is scoped this way*.
+> Delete it once a release's own files have been through all three.
 
 The KinCony F8 takes a signed update over NATS and goes back by itself if the new
 firmware fails ([README](../firmware/esp32/README.md#update-a-board)). But whoever
@@ -117,7 +116,10 @@ way.
 
 *Done when:* the F8 has been updated from the console, a file with another key was
 refused with the reason on the page, and firmware that cannot connect was seen to go
-back.
+back. All three passed on 2026-12-28, against a NATS server with exactly the roles in
+`contract/`. An update took about 20 seconds and the new version showed about 6 seconds
+later. The firmware that could not connect waited 1 minute instead of 10, to keep
+the test short.
 
 ## In the platform, separately
 

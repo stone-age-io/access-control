@@ -157,6 +157,7 @@ const TOPICS: Record<string, HelpTopic> = {
     sections: [
       { body: 'A controller is an edge box that drives the portals whose Controller field points at its code. It decides taps locally and emits events; central config is just its identity and hardware selection.' },
       { heading: 'Health', body: 'Each box publishes a liveness heartbeat. Last-seen and online/offline status are updated directly from those heartbeats; a box that goes silent past the offline threshold is swept to offline.' },
+      { heading: 'Firmware', body: 'A KinCony F8 is updated from its own page: upload the update file of a release, then press Update. Do one board, look at its doors, and then do the next. If the new firmware cannot connect, the board goes back to the old one, and its version shows that. Other controllers show their version, but are updated on the box itself.' },
     ],
   },
   'access-groups': {

@@ -33,6 +33,11 @@ publish_permissions:
   - "$JS.API.DIRECT.GET.KV_ACC_STATUS.>"
   - "$JS.ACK.KV_ACC_STATUS.>"
   - "$JS.FC.KV_ACC_STATUS.>"
+  # The ESP32 board's firmware.
+  - "$O.ACC_FIRMWARE.>"
+  - "$JS.API.STREAM.*.OBJ_ACC_FIRMWARE"
+  - "$JS.API.STREAM.MSG.GET.OBJ_ACC_FIRMWARE"
+  - "$JS.API.DIRECT.GET.OBJ_ACC_FIRMWARE.>"
 subscribe_permissions:
   - "acc.*.heartbeat.>"
   - "_INBOX.>"

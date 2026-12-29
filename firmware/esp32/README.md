@@ -130,13 +130,16 @@ once.
 
 ## Update a board
 
-Put the new firmware in the bucket, and tell the board its name:
+In the console, on the page of any F8 controller, under **Firmware**: **Upload file**
+takes the `update` file of a release, and **Update** installs it on that board. The
+file is kept for all boards, until the next one replaces it. Do one board, look at
+its doors, and then do the next. The page shows the new version once the board is
+back. If it shows the old one again, the board went back to it (see below).
 
-```powershell
-nats object add ACC_FIRMWARE
-```
+This needs the `topology` capability, and the current
+[`accessd` role](../../contract/nats_roles/accessd.yaml) in NATS.
 
-On an account that requires a maximum size, such as Synadia Cloud, add `--max-bucket-size`.
+Without the console, put the file in the bucket and tell the board its name:
 
 ```powershell
 nats object put ACC_FIRMWARE firmware/esp32/build/access_controller.bin --name f8-1.2.3
@@ -146,10 +149,14 @@ nats object put ACC_FIRMWARE firmware/esp32/build/access_controller.bin --name f
 nats req acc.hq.cmd.ctrl.F8-1.update f8-1.2.3 --timeout 2m
 ```
 
+If there is no bucket yet, `nats object add ACC_FIRMWARE` makes it. On an account that
+requires a maximum size, such as Synadia Cloud, add `--max-bucket-size`.
+
 The answer says that it is installed, or why not. The board takes about 20 s, in
 which taps are slower (about 1 s), and then restarts, in which doors do not
-answer for a few seconds. Only firmware signed with your key is accepted. If the
-new firmware crashes before it reaches the NATS server, or does not reach it
+answer for a few seconds. Only firmware signed with the
+key of the running one is accepted; the board calls any other `not a valid app
+image`. If the new firmware crashes before it reaches the NATS server, or does not reach it
 within 10 minutes, the board goes back to the old one. After that it stays. An
 older version is installed as readily as a newer one, so give only trusted
 operators publish on `cmd.ctrl.*.update`.

@@ -176,7 +176,9 @@ a portal type). Its heartbeat, `acc.{location}.heartbeat.ctrl.{code}`, rides the
 
 accessd subscribes to `acc.*.heartbeat.ctrl.*` over core NATS and writes the
 controller's `last_seen`/`status` directly on the `controllers` record, not as
-an `events` row (which would flood the audit log). A controller publishes one
+an `events` row (which would flood the audit log). The body is
+`{"code","location","ts","version"}`; accessd keeps `version`, the build that the
+controller runs, on the record too. An older controller sends none. A controller publishes one
 heartbeat on start, then every `controller.heartbeatInterval` (default 15s).
 accessd marks a controller `offline` once it has been silent longer than
 `accessd.controllerOfflineAfter` (default 45s). The check runs every third of

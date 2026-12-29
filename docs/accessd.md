@@ -260,7 +260,7 @@ After that each durable keeps its position on the NATS server (§5).
   [Status KV](protocol.md#9-status-kv-acc_status) and
   [Events accessd publishes](protocol.md#events-accessd-publishes).
 - **Controller health.** Each heartbeat on `acc.*.heartbeat.ctrl.*` stamps
-  `last_seen` and sets `status: online`. A heartbeat from a code with no
+  `last_seen` and `version` and sets `status: online`. A heartbeat from a code with no
   `controllers` record is counted and ignored, never auto-created. The sweep
   marks an `online` controller `offline` once its `last_seen` is older than
   `controllerOfflineAfter`. Each online↔offline flip publishes
@@ -325,6 +325,9 @@ is then checked in the handler.
 | `POST /api/aux-outputs/{id}/output` | `command` | Publishes `cmd.output` |
 | `POST /api/events/{id}/ack` | `command` | Writes the ack fields on an `events` row |
 | `POST /api/areas/{id}/arm` · `/disarm` · `/arm-clear` | `command` | Writes `areas.arm_override` |
+| `GET /api/firmware` | operator | The ESP32 firmware that was uploaded, from the `ACC_FIRMWARE` bucket |
+| `POST /api/firmware` | `topology` | Puts an update file (form field `file`) in that bucket, in place of the one before |
+| `POST /api/controllers/{id}/update` | `topology` | Tells an ESP32 board to install it, and returns once the board has answered |
 
 **Operator tools:**
 

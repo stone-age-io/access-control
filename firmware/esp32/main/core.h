@@ -49,7 +49,7 @@ void core_note(char *note, size_t size);
 // core_ready is whether taps can be decided: there is a policy, and the time.
 bool core_ready(void);
 
-void core_heartbeat(void);
+void core_heartbeat(const char *version);
 
 // core_health answers a health request, through nats_health_reply.
 void core_health(bool connected, uint32_t reconnects, const char *url, const char *version);

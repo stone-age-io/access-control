@@ -169,7 +169,7 @@ static void on_time(void)
         next_current = uptime_ms() + (clock_trusted() ? CURRENT_MS : TICK_MS);
     }
     if (nats_connected() && uptime_ms() >= next_heartbeat) {
-        core_heartbeat();
+        core_heartbeat(esp_app_get_description()->version);
         next_heartbeat = uptime_ms() + HEARTBEAT_MS;
     }
     int online;

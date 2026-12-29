@@ -14,13 +14,14 @@ type heartbeat struct {
 	Code     string `json:"code"`
 	Location string `json:"location"`
 	TS       string `json:"ts"`
+	Version  string `json:"version,omitempty"`
 }
 
 // Heartbeat publishes that the board is alive. The caller does so on connecting
-// and every 15 seconds.
-func (b *Board) Heartbeat() {
+// and every 15 seconds, with the firmware's version.
+func (b *Board) Heartbeat(version string) {
 	if b.cfg.Code != "" {
-		b.publish(b.subj.Heartbeat(b.cfg.Location, b.cfg.Code), heartbeat{b.cfg.Code, b.cfg.Location, b.ts()})
+		b.publish(b.subj.Heartbeat(b.cfg.Location, b.cfg.Code), heartbeat{b.cfg.Code, b.cfg.Location, b.ts(), version})
 	}
 }
 

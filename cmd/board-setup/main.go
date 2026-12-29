@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/stone-age-io/access-control/internal/firmware"
 	"github.com/stone-age-io/kit/version"
 	"go.bug.st/serial"
 	"tinygo.org/x/espflasher/pkg/espflasher"
@@ -52,7 +53,7 @@ func run(port, file string) error {
 		if image, err = os.ReadFile(file); err != nil {
 			return err
 		}
-		v, err := factoryVersion(image)
+		v, err := firmware.FactoryVersion(image)
 		if err != nil {
 			return fmt.Errorf("%s: %w", file, err)
 		}
@@ -115,11 +116,11 @@ func write(port string, image, settings []byte) error {
 		data, offset = append([]byte(nil), image...), 0
 		copy(data[settingsOffset:], settings)
 	} else {
-		head, err := f.ReadFlash(appOffset, appHeadSize, nil)
+		head, err := f.ReadFlash(firmware.AppOffset, firmware.AppHead, nil)
 		if err != nil {
 			return err
 		}
-		if _, err := appVersion(head); err != nil {
+		if _, err := firmware.AppVersion(head); err != nil {
 			return fmt.Errorf("this board does not have our firmware yet: give the factory file too")
 		}
 	}

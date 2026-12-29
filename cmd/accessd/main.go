@@ -321,8 +321,9 @@ func main() {
 
 		// Command bridge: operator HTTP routes gated by the `command` capability →
 		// control-plane NATS commands (cmd.grant / cmd.posture / cmd.output), plus the
-		// durable area arm/disarm and alarm-ack record writes.
-		commandapi.Register(e, nc.NC, subj, log)
+		// durable area arm/disarm and alarm-ack record writes, and the ESP32 board's
+		// firmware.
+		commandapi.Register(e, nc, subj, log)
 
 		// Hardware-model catalogue: read-only GET /api/models the UI reads to render
 		// the controller I/O map and bound the relay/input index pickers.

@@ -283,7 +283,15 @@ static int32_t call0(wasm_function_inst_t f)
 
 void core_tick(void) { call0(fn.tick); }
 void core_resend(void) { call0(fn.resend); }
-void core_heartbeat(void) { call0(fn.heartbeat); }
+
+void core_heartbeat(const char *version)
+{
+    if (copy_in(version, strlen(version), "", 0)) {
+        uint32_t argv[1] = {strlen(version)};
+        call(fn.heartbeat, 1, argv);
+    }
+}
+
 bool core_ready(void) { return call0(fn.ready) != 0; }
 
 int core_bus(const uint8_t *data, size_t len)

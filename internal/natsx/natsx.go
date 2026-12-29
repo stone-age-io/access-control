@@ -186,6 +186,25 @@ func (c *Conn) EnsureStream(ctx context.Context, name string, subjs []string) (j
 	return stream, nil
 }
 
+// EnsureObjectStore returns the named object store bucket, creating it if it does
+// not exist.
+func (c *Conn) EnsureObjectStore(ctx context.Context, bucket string) (jetstream.ObjectStore, error) {
+	ctx, cancel := context.WithTimeout(ctx, opTimeout)
+	defer cancel()
+
+	store, err := kitnatsx.Sized(ctx, c.JS, "OBJ_"+bucket, bucketMaxBytes, func(maxBytes int64) (jetstream.ObjectStore, error) {
+		return c.JS.CreateOrUpdateObjectStore(ctx, jetstream.ObjectStoreConfig{
+			Bucket:      bucket,
+			Description: "stone-access firmware for controllers (one file per model)",
+			MaxBytes:    maxBytes,
+		})
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to ensure object store %q: %w", bucket, err)
+	}
+	return store, nil
+}
+
 // Close drains and closes the NATS connection.
 func (c *Conn) Close() error {
 	if c.NC == nil {

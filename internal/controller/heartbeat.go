@@ -7,6 +7,7 @@ import (
 	"github.com/stone-age-io/access-control/internal/logger"
 	"github.com/stone-age-io/access-control/internal/metrics"
 	"github.com/stone-age-io/access-control/internal/subjects"
+	"github.com/stone-age-io/kit/version"
 )
 
 // DefaultHeartbeatInterval is the controller's liveness publish cadence when the
@@ -15,11 +16,13 @@ const DefaultHeartbeatInterval = 15 * time.Second
 
 // HeartbeatPayload is the heartbeat body. The code/location are also in the
 // subject; carrying them keeps the message self-describing for any direct
-// subscriber, and ts dates the liveness sample.
+// subscriber, and ts dates the liveness sample. version is this build's, which
+// accessd keeps on the controller's record.
 type HeartbeatPayload struct {
 	Code     string `json:"code"`
 	Location string `json:"location"`
 	TS       string `json:"ts"`
+	Version  string `json:"version,omitempty"`
 }
 
 // Heartbeat periodically publishes a controller-liveness signal so accessd can
@@ -94,6 +97,7 @@ func (h *Heartbeat) publish() {
 		Code:     h.code,
 		Location: h.location,
 		TS:       time.Now().UTC().Format(time.RFC3339),
+		Version:  version.Build(),
 	}); err != nil {
 		h.log.Error("failed to publish heartbeat", "subject", subject, "error", err)
 		return

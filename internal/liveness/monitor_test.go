@@ -7,6 +7,7 @@ import (
 
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
 	"ganigeorgiev.com/pocketbase/pocketbase/tests"
+	"github.com/nats-io/nats.go"
 	"github.com/stone-age-io/access-control/internal/logger"
 	"github.com/stone-age-io/access-control/internal/subjects"
 
@@ -66,7 +67,7 @@ func TestLivenessOnlineEmitsOncePerTransition(t *testing.T) {
 	got := capture(mon)
 
 	for i := 0; i < 3; i++ {
-		if err := mon.markOnline(ctrl); err != nil {
+		if err := mon.markOnline(ctrl, "v1.2.3"); err != nil {
 			t.Fatalf("markOnline: %v", err)
 		}
 	}
@@ -93,7 +94,7 @@ func TestLivenessOnlineEmitsOncePerTransition(t *testing.T) {
 // sweep only queries records currently "online".
 func TestLivenessOfflineEmitsOncePerTransition(t *testing.T) {
 	mon, app := newMonitor(t, time.Millisecond)
-	if err := mon.markOnline(ctrl); err != nil {
+	if err := mon.markOnline(ctrl, "v1.2.3"); err != nil {
 		t.Fatalf("markOnline: %v", err)
 	}
 	got := capture(mon) // capture AFTER the online transition, so only the flip lands
@@ -134,7 +135,7 @@ func TestLivenessSkippedWithoutLocation(t *testing.T) {
 // A heartbeat stamps last_seen and flips the controller online.
 func TestMarkOnline(t *testing.T) {
 	mon, app := newMonitor(t, time.Hour)
-	if err := mon.markOnline(ctrl); err != nil {
+	if err := mon.markOnline(ctrl, "v1.2.3"); err != nil {
 		t.Fatalf("markOnline: %v", err)
 	}
 	rec := reload(t, app, ctrl)
@@ -149,7 +150,7 @@ func TestMarkOnline(t *testing.T) {
 // A heartbeat from an unregistered controller is ignored, never auto-created.
 func TestMarkOnlineUnknown(t *testing.T) {
 	mon, app := newMonitor(t, time.Hour)
-	if err := mon.markOnline("ctrl-ghost"); err != nil {
+	if err := mon.markOnline("ctrl-ghost", ""); err != nil {
 		t.Errorf("markOnline(unknown) = %v, want nil (skipped)", err)
 	}
 	if _, err := app.FindFirstRecordByData("controllers", "code", "ctrl-ghost"); err == nil {
@@ -160,7 +161,7 @@ func TestMarkOnlineUnknown(t *testing.T) {
 // The sweep flips an online controller offline once its heartbeat is stale.
 func TestSweepMarksOffline(t *testing.T) {
 	mon, app := newMonitor(t, time.Millisecond)
-	if err := mon.markOnline(ctrl); err != nil {
+	if err := mon.markOnline(ctrl, "v1.2.3"); err != nil {
 		t.Fatalf("markOnline: %v", err)
 	}
 	time.Sleep(10 * time.Millisecond) // age last_seen past the 1ms threshold
@@ -174,12 +175,30 @@ func TestSweepMarksOffline(t *testing.T) {
 // A fresh heartbeat survives the sweep.
 func TestSweepKeepsFresh(t *testing.T) {
 	mon, app := newMonitor(t, time.Hour)
-	if err := mon.markOnline(ctrl); err != nil {
+	if err := mon.markOnline(ctrl, "v1.2.3"); err != nil {
 		t.Fatalf("markOnline: %v", err)
 	}
 	mon.sweep()
 
 	if got := reload(t, app, ctrl).GetString("status"); got != statusOnline {
 		t.Errorf("status after sweep = %q, want online (fresh)", got)
+	}
+}
+
+// The version a controller reports is on its record, and one that reports none (an
+// older build) does not keep the version of the build before it.
+func TestHeartbeatVersion(t *testing.T) {
+	mon, app := newMonitor(t, time.Minute)
+	const subject = "acc.hq.heartbeat.ctrl.ctrl-hq-1"
+	for _, c := range []struct{ body, want string }{
+		{`{"code":"ctrl-hq-1","version":"v1.2.3"}`, "v1.2.3"},
+		{`{"code":"ctrl-hq-1"}`, ""},
+		{`not json`, ""},
+	} {
+		mon.onHeartbeat(&nats.Msg{Subject: subject, Data: []byte(c.body)})
+		rec := reload(t, app, "ctrl-hq-1")
+		if got := rec.GetString("version"); got != c.want || rec.GetString("status") != statusOnline {
+			t.Errorf("%s: version %q, status %q", c.body, got, rec.GetString("status"))
+		}
 	}
 }
