@@ -419,9 +419,8 @@ commissioning record to check the bench against.
 
 ## 9. KinCony F8 (ESP32-S3)
 
-Model string `kincony-f8`. It has no Linux: it runs the firmware in
-[`firmware/esp32`](../firmware/esp32/README.md), which says how to build it, set
-a board up and update it. Portals and aux points are bound to it in the console
+Model string `kincony-f8`. It has no Linux, only our firmware. How to set it
+up, read its screen and update it is in [KinCony F8](f8.md). Portals and aux points are bound to it in the console
 like to any controller. `access-controller` refuses to start with this model.
 
 All relays and inputs are on one PCF8575 I2C expander at `0x24`, active low both
@@ -453,7 +452,8 @@ What is still to be tried on it is in the [bench checklist](#8-bench-checklist).
 ## 10. Where to Go Next
 
 - Which board to use: [Choosing a Controller](choosing-a-controller.md)
-- What runs on each box, offline behaviour and its status page: [Edge Controller (access-controller)](controller.md)
+- Setting up and using the F8: [KinCony F8](f8.md)
+- What runs on each Linux box, offline behaviour and its status page: [Edge Controller (access-controller)](controller.md)
 - The config keys that select a driver, model and reader: [Configuration Reference](configuration.md)
 - Tap, command and fire subjects and payloads: [Wire Protocol](protocol.md)
 - Who may edit portals, controllers and aux points: [Operators & Authorization](operators.md)

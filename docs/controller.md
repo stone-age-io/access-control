@@ -8,6 +8,12 @@ what, see [Central Service (accessd)](accessd.md). Pin maps, wiring and readers
 are in [Hardware & Readers](hardware.md); every config key is in
 [Configuration Reference](configuration.md).
 
+> [!NOTE]
+> **You have a KinCony F8?**
+> Read [KinCony F8](f8.md) instead. It runs its own firmware, not this program, so
+> installing, the config file, the status page, metrics and logs on this page are not
+> for it. How doors, areas and commands work ([§4](#4-what-runs-on-the-box)) is the same.
+
 ---
 
 ## 1. What It Is
@@ -116,7 +122,7 @@ profile ([Supported Boards](hardware.md#1-supported-boards)):
 | `kincony-pi5r8` | `/dev/i2c-1` (MCP23017 at `0x20`) | `/dev/ttyAMA2`, 9600 baud |
 
 The KinCony F8 (`kincony-f8`) is not in this table: it runs
-[its own firmware](hardware.md#9-kincony-f8-esp32-s3), not this program.
+[its own firmware](f8.md), not this program.
 
 The process must be able to open these. The [installer](#running-as-a-service) puts
 its user in the groups `gpio`, `i2c` and `dialout`, which own them on Raspberry Pi OS.

@@ -5,7 +5,7 @@
 > Delete it once a release's own files have been through all three.
 
 The KinCony F8 takes a signed update over NATS and goes back by itself if the new
-firmware fails ([README](../firmware/esp32/README.md#update-a-board)). But whoever
+firmware fails ([KinCony F8](f8.md#3-update-the-firmware)). But whoever
 uses it must first install ESP-IDF, TinyGo and Python, make a signing key, build
 the firmware and type NATS commands.
 

@@ -21,6 +21,9 @@ record for that period, and this file starts where the versioned releases do.
   config to `/etc/access-controller/controller.yaml` and your `data` folder to
   `/var/lib/access-controller` first, and stop the old service. See
   [Running as a service](docs/controller.md#running-as-a-service).
+- **A page for the [KinCony F8](docs/f8.md)**: setting it up with `board-setup`, what its
+  screen says, and updates. If a board is stolen, deactivate its Thing on the platform:
+  the page before this one said to revoke its login, which is not enough.
 
 ## [0.10.0] - 2026-12-28
 
@@ -45,7 +48,7 @@ what is missing. accessd adds one field to its database at the first start.
   door, as with the other boards.
 - **Signed firmware for the KinCony F8 in the release:** a `factory` file for the
   first time, over USB, and an `update` file for
-  [updates over NATS](firmware/esp32/README.md#update-a-board). A board that runs
+  [updates over NATS](docs/f8.md#3-update-the-firmware). A board that runs
   your own build accepts only your key, so flash it once with the factory file to
   change to these.
 

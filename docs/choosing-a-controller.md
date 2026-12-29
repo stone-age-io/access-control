@@ -6,7 +6,8 @@ There are two kinds of controller:
 - the **KinCony Server-Mini and Pi5R8**, Raspberry Pi based boards that run
   `access-controller` on Linux.
 
-Pin maps and wiring are in [Hardware & Readers](hardware.md).
+Each has its own page: [KinCony F8](f8.md) and [Edge Controller](controller.md) for the
+Pi boards. Pin maps and wiring of both are in [Hardware & Readers](hardware.md).
 
 ## In short
 
@@ -38,8 +39,8 @@ uses two inputs, so either one fits four such doors.
 | **Storage** | Flash for the policy: 32,768 cardholders, with one card each | A disk, and no fixed limit |
 | **Speed** | A tap at the door takes about 30 ms, and now and then 1 s | More headroom. At a door you will rarely notice |
 | **Operating system** | None | Linux, which you install, secure and update |
-| **Set up** | [`board-setup`](../firmware/esp32/README.md#set-a-board-up), over USB | [`install.sh`](controller.md#running-as-a-service) on the box, and a config file |
-| **Update** | [From the console](../firmware/esp32/README.md#update-a-board). It goes back by itself if the new firmware fails | `install.sh` of the new release, on the box. It goes back if the new version does not run, but not if it cannot connect |
+| **Set up** | [`board-setup`](f8.md#1-set-up-a-board), over USB | [`install.sh`](controller.md#running-as-a-service) on the box, and a config file |
+| **Update** | [From the console](f8.md#3-update-the-firmware). It goes back by itself if the new firmware fails | `install.sh` of the new release, on the box. It goes back if the new version does not run, but not if it cannot connect |
 | **A relay that wears out** | Can be replaced | Repair or replace the board |
 
 ### One Pi board and several F8s
@@ -54,7 +55,7 @@ without a leaf node.
 
 | | F8 | Pi boards |
 |---|---|---|
-| **On site** | A small screen: network, NATS, policy and time | A [status page](controller.md#5-the-local-status-page), if you turn it on |
+| **On site** | A [small screen](f8.md#2-read-the-screen): network, NATS, policy and time | A [status page](controller.md#5-the-local-status-page), if you turn it on |
 | **Prometheus metrics** | No | Yes, if you turn them on |
 | **Policy after a restart without NATS** | Always kept, 72 hours | Only with the [offline cache](controller.md#33-offline-cache) turned on: 72 hours, can be changed |
 | **Events while NATS is down** | In memory, 256 | In memory, as many as fit the NATS client's buffer |

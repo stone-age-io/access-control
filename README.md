@@ -46,6 +46,11 @@ PocketBase. Policy flows down through KV, and events and state flow up through
 JetStream and the status KV. The [Wire Protocol](docs/protocol.md) is the whole
 contract between them.
 
+A [KinCony F8](docs/f8.md) board is the third kind of box: an ESP32 without an operating
+system, which runs the controller as firmware instead of the `access-controller` program.
+You set it up over USB and update it from the console. See
+[Choosing a Controller](docs/choosing-a-controller.md).
+
 ---
 
 ## What It Does
@@ -148,7 +153,7 @@ both binaries for Linux and macOS on amd64 and arm64, and Windows on amd64
 (`linux_arm64` is the controller build for the KinCony boards). Each archive holds its
 example config at the path the binary loads by default, plus the docs. What
 changed in each version is in [CHANGELOG.md](CHANGELOG.md). `board-setup`, for the
-same systems, [sets up a KinCony F8](firmware/esp32/README.md#set-a-board-up).
+same systems, [sets up a KinCony F8](docs/f8.md#1-set-up-a-board).
 `./accessd --version` and `./access-controller -version` report the build.
 
 ### accessd
@@ -353,6 +358,8 @@ and running it again moves an organization to a newer contract.
   runs, owns and serves, and how it behaves when NATS or it goes away.
 - **[Edge Controller (access-controller)](docs/controller.md)**: what runs on
   each box, offline behaviour, and its local status page.
+- **[KinCony F8](docs/f8.md)**: the ESP32 controller. Setting it up with
+  `board-setup`, its screen, updates.
 - **[Wire Protocol](docs/protocol.md)**: the NATS wire contract. Subjects, KV
   shapes (`ACC_POLICY` and `ACC_STATUS`), decision reason codes and the audit
   projection.
