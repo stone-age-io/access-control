@@ -12,6 +12,11 @@ record for that period, and this file starts where the versioned releases do.
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-28
+
+The programs and the F8's firmware do the same as in 0.10.0: there is no need to
+update what already runs. Take this one for a new Linux controller.
+
 ### Added
 
 - **An installer for `access-controller` on Linux**, in its release archive.
@@ -559,7 +564,8 @@ Also found in that audit:
 - **A database created before 2026-07-26**, when `cardholders` became an auth
   collection, cannot migrate onto this schema. Start from a fresh `pb_data`.
 
-[Unreleased]: https://github.com/stone-age-io/access-control/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/stone-age-io/access-control/compare/v0.10.1...HEAD
+[0.10.1]: https://github.com/stone-age-io/access-control/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/stone-age-io/access-control/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/stone-age-io/access-control/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/stone-age-io/access-control/compare/v0.7.0...v0.8.0
