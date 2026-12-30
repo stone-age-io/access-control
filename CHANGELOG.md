@@ -12,6 +12,12 @@ record for that period, and this file starts where the versioned releases do.
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-30
+
+**Only the KinCony F8's firmware changed.** `accessd`, `access-controller` and
+`board-setup` do the same as in 0.11.0, so mixing the two versions is fine. If you come
+from 0.10, read the upgrade note of 0.11.0 first: everything is upgraded together.
+
 ### Fixed
 
 - **A KinCony F8 refused every card after an update to 0.11.0.** It emptied its stored
@@ -623,7 +629,8 @@ Also found in that audit:
 - **A database created before 2026-07-26**, when `cardholders` became an auth
   collection, cannot migrate onto this schema. Start from a fresh `pb_data`.
 
-[Unreleased]: https://github.com/stone-age-io/access-control/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/stone-age-io/access-control/compare/v0.11.1...HEAD
+[0.11.1]: https://github.com/stone-age-io/access-control/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/stone-age-io/access-control/compare/v0.10.1...v0.11.0
 [0.10.1]: https://github.com/stone-age-io/access-control/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/stone-age-io/access-control/compare/v0.9.0...v0.10.0
