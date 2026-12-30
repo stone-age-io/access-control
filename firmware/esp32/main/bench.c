@@ -27,6 +27,8 @@
 //   restart   lose nothing
 //   fail      do what a failed module does
 //   wipe      empty the store, and restart
+//   tear      leave half a record at the end of the log, as a power cut does, and
+//             restart
 //   set       write a setting (see nats.h) to NVS; "\n" is a new line
 //
 // Each line out starts with '@': "@=" and an effect, or "@done" and how long
@@ -161,6 +163,10 @@ static void play(char *line)
         esp_restart();
     } else if (strcmp(call, "fail") == 0) {
         core_fail("the bench", "asked for it");
+    } else if (strcmp(call, "tear") == 0) {
+        store_append(0, (const uint8_t *)"torn", 4);
+        store_sync();
+        esp_restart();
     } else if (strcmp(call, "wipe") == 0) {
         store_wipe();
         esp_restart();

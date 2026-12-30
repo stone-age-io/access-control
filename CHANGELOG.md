@@ -12,6 +12,14 @@ record for that period, and this file starts where the versioned releases do.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A KinCony F8 refused every card after an update to 0.11.0.** It emptied its stored
+  policy, as it should, and then could not read back what it stored next. A restart did
+  not help. The release of 0.11.0 has no F8 firmware for this reason: update an F8 from
+  0.10 to this version. The same fault could make a board refuse some cards after a power
+  cut in the middle of a write. Linux controllers never had it.
+
 ## [0.11.0] - 2026-12-29
 
 **Upgrade `accessd` and every controller together.** The policy has new field names,

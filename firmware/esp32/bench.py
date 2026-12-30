@@ -91,6 +91,8 @@ def scenario(b):
     for m in re.finditer(r"^> (.*)\n((?:= .*\n?)*)", text, re.M):
         call, want = m[1].strip(), m[2].splitlines()
         got, ms = b.play(call)
+        # The board says its real memory and reset reason. scenario.txt has 1 to 4.
+        got = [re.sub(r'"board":\{.*?\}', '"board":{"free_ram":1,"lowest_ram":2,"free_psram":3,"reset_reason":4}', e) for e in got]
         calls += 1
         times.append((ms, call[:50]))
         if got != want:
@@ -169,6 +171,20 @@ def doors(b):
     b.play("live")
     time.sleep(8)  # the network brings the time
     check("a policy that is too old opens nothing", b.relays(), "2")
+
+    # The store cuts the log's end off, and must find what it writes after that.
+    b.restart("tear")
+    b.play("start BOX1 hq")
+    b.play('put cred.CARD2 {"value":"CARD2","user_code":"u1","status":"active"}')
+    b.play("synced")
+    b.play("live")
+    time.sleep(1.5)
+    tap("front", "CARD2", "123", "23")
+    b.restart("restart")
+    b.play("start BOX1 hq")
+    b.play("live")
+    time.sleep(1.5)
+    tap("front", "CARD2", "123", "23")
 
     print(f"       a collection: {b.play('gc')[1]:.0f} ms")
     b.restart("wipe")

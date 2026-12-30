@@ -96,6 +96,11 @@ int32_t store_truncate(int32_t id, int32_t size)
     if (!valid(id) || size < 0 || size > files[id].len || ftruncate(files[id].fd, size) != 0) {
         return -1;
     }
+    // LittleFS leaves the position where it was, past the new end, and the next
+    // write would fill the gap with zeros, even with O_APPEND.
+    if (lseek(files[id].fd, size, SEEK_SET) != size) {
+        return -1;
+    }
     files[id].len = size;
     unsynced = unsynced || id == 0;
     return 0;
