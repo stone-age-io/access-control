@@ -32,8 +32,8 @@ func (b *Board) HealthSubject() string { return b.subj.Health(b.cfg.Location, b.
 func (b *Board) UpdateSubject() string { return b.subj.Update(b.cfg.Location, b.cfg.Code) }
 
 // remember keeps an alarm for the health report.
-func (b *Board) remember(portal, kind string) {
-	b.alarms = slices.Insert(b.alarms, 0, report.AlarmRecord{At: b.unix, Portal: portal, Kind: kind})
+func (b *Board) remember(thing, kind string) {
+	b.alarms = slices.Insert(b.alarms, 0, report.AlarmRecord{At: b.unix, Thing: thing, Kind: kind})
 	b.alarms = b.alarms[:min(len(b.alarms), 20)]
 }
 
@@ -43,7 +43,7 @@ func (b *Board) Health(conn report.NATSStatus, version string, hw report.Board) 
 	r := report.Report{
 		GeneratedAt: b.unix,
 		Identity: report.Identity{
-			Controller: b.cfg.Code, Location: b.cfg.Location, SubjectsApp: b.subj.App(),
+			Code: b.cfg.Code, Location: b.cfg.Location, SubjectsApp: b.subj.App(),
 			Driver: "esp32", Model: "kincony-f8", Reader: "both",
 			Uptime: b.since.Round(time.Second).String(),
 		},

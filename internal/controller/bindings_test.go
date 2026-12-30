@@ -20,15 +20,15 @@ import (
 var bindingsRecords = []struct{ key, val string }{
 	{"location.hq", `{"code":"hq","timezone":"America/New_York"}`},
 	{"sched.business-hours", `{"code":"business-hours","windows":[{"days":[1,2,3,4,5],"start":"08:00","end":"17:00"}]}`},
-	{"portal.lobby-main", `{"code":"lobby-main","type":"door","location":"hq","posture":"unlocked","pulseSeconds":5,` +
-		`"autoPosture":"secure","autoSchedule":"business-hours","controller":"ctrl-hq-1","lockRelay":2,"dpsInput":3,` +
-		`"rexInput":4,"heldOpenSeconds":30,"readerAddress":7,"dpsContact":"no","rexContact":"nc","lockType":"maglock",` +
-		`"rexUnlock":true,"area":"vault","disarmOnGrant":true}`},
-	{"portal.dock-1", `{"code":"dock-1","type":"gate","location":"hq","posture":"secure","controller":"ctrl-hq-2","lockRelay":1}`},
-	{"group.lobby-group", `{"code":"lobby-group","portals":["lobby-main"],"schedule":"business-hours"}`},
-	{"role.staff", `{"code":"staff","groups":["lobby-group"]}`},
-	{"user.alice", `{"id":"alice","status":"active","roles":["staff"]}`},
-	{"cred.CARD-001", `{"value":"CARD-001","user":"alice","status":"active"}`},
+	{"portal.lobby-main", `{"code":"lobby-main","type":"door","location":"hq","posture":"unlocked","pulse_seconds":5,` +
+		`"auto_posture":"secure","auto_schedule_code":"business-hours","controller_code":"ctrl-hq-1","lock_relay":2,"dps_input":3,` +
+		`"rex_input":4,"held_open_seconds":30,"reader_address":7,"dps_contact":"no","rex_contact":"nc","lock_type":"maglock",` +
+		`"rex_unlock":true,"area_code":"vault","disarm_on_grant":true}`},
+	{"portal.dock-1", `{"code":"dock-1","type":"gate","location":"hq","posture":"secure","controller_code":"ctrl-hq-2","lock_relay":1}`},
+	{"group.lobby-group", `{"code":"lobby-group","portal_codes":["lobby-main"],"schedule_code":"business-hours"}`},
+	{"role.staff", `{"code":"staff","group_codes":["lobby-group"]}`},
+	{"user.alice", `{"code":"alice","status":"active","role_codes":["staff"]}`},
+	{"cred.CARD-001", `{"value":"CARD-001","user_code":"alice","status":"active"}`},
 }
 
 // writeBindingsFile writes the snapshots a live sync of bindingsRecords leaves on
@@ -67,13 +67,13 @@ func TestBindingsSnapshotContents(t *testing.T) {
 	if !ok {
 		t.Fatal("portal.lobby-main missing")
 	}
-	for _, field := range []string{"posture", "autoPosture", "autoSchedule", "pulseSeconds", "heldOpenSeconds",
-		"rexUnlock", "area", "disarmOnGrant"} {
+	for _, field := range []string{"posture", "auto_posture", "auto_schedule_code", "pulse_seconds", "held_open_seconds",
+		"rex_unlock", "area_code", "disarm_on_grant"} {
 		if strings.Contains(string(raw), `"`+field+`"`) {
 			t.Errorf("entry carries %q: %s", field, raw)
 		}
 	}
-	for _, field := range []string{"lockType", "dpsContact", "rexContact", "readerAddress", "lockRelay"} {
+	for _, field := range []string{"lock_type", "dps_contact", "rex_contact", "reader_address", "lock_relay"} {
 		if !strings.Contains(string(raw), `"`+field+`"`) {
 			t.Errorf("entry lost hardware field %q: %s", field, raw)
 		}
@@ -146,7 +146,7 @@ func TestBindingsBootArmsLockedAndDenies(t *testing.T) {
 	if p, _, _ := rt.effectivePosture("lobby-main", time.Now().UTC()); p != "" {
 		t.Errorf("posture = %q after a refused override, want none", p)
 	}
-	rt.Grant("lobby-main", 3, "guard", "", "")
+	rt.Grant("lobby-main", 3, GrantBy{Actor: "guard"}, "")
 	if p := lock.Pulses(); len(p) != 0 {
 		t.Errorf("cmd.grant pulsed %v before policy synced", p)
 	}

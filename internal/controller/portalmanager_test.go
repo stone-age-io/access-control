@@ -165,7 +165,7 @@ func TestReconcileArmsPortalAssignedLater(t *testing.T) {
 		t.Fatal("armed dock-1 before it was assigned")
 	}
 
-	store.apply("portal.dock-1", []byte(`{"code":"dock-1","type":"gate","location":"hq","posture":"secure","pulseSeconds":4,"controller":"ctrl-hq-2"}`))
+	store.apply("portal.dock-1", []byte(`{"code":"dock-1","type":"gate","location":"hq","posture":"secure","pulse_seconds":4,"controller_code":"ctrl-hq-2"}`))
 	mgr.reconcile()
 
 	if got, ok := armer.typeOf("dock-1"); !ok || got != "gate" {
@@ -184,7 +184,7 @@ func TestReconcileReArmsOnTypeChange(t *testing.T) {
 		t.Fatalf("initial type = %q, want door", got)
 	}
 
-	store.apply("portal.lobby-main", []byte(`{"code":"lobby-main","type":"turnstile","location":"hq","posture":"secure","pulseSeconds":5,"controller":"ctrl-hq-1"}`))
+	store.apply("portal.lobby-main", []byte(`{"code":"lobby-main","type":"turnstile","location":"hq","posture":"secure","pulse_seconds":5,"controller_code":"ctrl-hq-1"}`))
 	mgr.reconcile()
 
 	if got, ok := armer.typeOf("lobby-main"); !ok || got != "turnstile" {
@@ -198,21 +198,21 @@ func TestReconcileReArmsOnTypeChange(t *testing.T) {
 func TestReconcileReArmsOnReaderAddressChange(t *testing.T) {
 	mgr, armer, _, store := managerFor(t, "ctrl-hq-1")
 	// Start from a known NATS-only baseline.
-	store.apply("portal.lobby-main", []byte(`{"code":"lobby-main","type":"door","location":"hq","posture":"secure","pulseSeconds":5,"controller":"ctrl-hq-1","readerAddress":-1}`))
+	store.apply("portal.lobby-main", []byte(`{"code":"lobby-main","type":"door","location":"hq","posture":"secure","pulse_seconds":5,"controller_code":"ctrl-hq-1","reader_address":-1}`))
 	mgr.reconcile()
 	if a, ok := armer.addrOf("lobby-main"); !ok || a != -1 {
 		t.Fatalf("baseline address = %d (ok=%v), want -1", a, ok)
 	}
 
 	// Operator enables OSDP at PD 5.
-	store.apply("portal.lobby-main", []byte(`{"code":"lobby-main","type":"door","location":"hq","posture":"secure","pulseSeconds":5,"controller":"ctrl-hq-1","readerAddress":5}`))
+	store.apply("portal.lobby-main", []byte(`{"code":"lobby-main","type":"door","location":"hq","posture":"secure","pulse_seconds":5,"controller_code":"ctrl-hq-1","reader_address":5}`))
 	mgr.reconcile()
 	if a, ok := armer.addrOf("lobby-main"); !ok || a != 5 {
 		t.Errorf("address after enabling OSDP = %d (ok=%v), want 5", a, ok)
 	}
 
 	// Operator disables it again.
-	store.apply("portal.lobby-main", []byte(`{"code":"lobby-main","type":"door","location":"hq","posture":"secure","pulseSeconds":5,"controller":"ctrl-hq-1","readerAddress":-1}`))
+	store.apply("portal.lobby-main", []byte(`{"code":"lobby-main","type":"door","location":"hq","posture":"secure","pulse_seconds":5,"controller_code":"ctrl-hq-1","reader_address":-1}`))
 	mgr.reconcile()
 	if a, ok := armer.addrOf("lobby-main"); !ok || a != -1 {
 		t.Errorf("address after disabling OSDP = %d (ok=%v), want -1", a, ok)
@@ -246,7 +246,7 @@ func TestReconcileDisarmsOnReassignment(t *testing.T) {
 		t.Fatal("not driving lobby-main after initial reconcile")
 	}
 
-	store.apply("portal.lobby-main", []byte(`{"code":"lobby-main","type":"door","location":"hq","posture":"secure","pulseSeconds":5,"controller":"ctrl-hq-2"}`))
+	store.apply("portal.lobby-main", []byte(`{"code":"lobby-main","type":"door","location":"hq","posture":"secure","pulse_seconds":5,"controller_code":"ctrl-hq-2"}`))
 	mgr.reconcile()
 
 	if _, ok := armer.typeOf("lobby-main"); ok {
@@ -285,7 +285,7 @@ func TestReconcilePassesSenseAndReArms(t *testing.T) {
 	}
 
 	// Operator switches to a maglock with a normally-open DPS and normally-closed REX.
-	store.apply("portal.lobby-main", []byte(`{"code":"lobby-main","type":"door","location":"hq","posture":"secure","pulseSeconds":5,"controller":"ctrl-hq-1","lockRelay":1,"dpsInput":1,"rexInput":2,"lockType":"maglock","dpsContact":"no","rexContact":"nc"}`))
+	store.apply("portal.lobby-main", []byte(`{"code":"lobby-main","type":"door","location":"hq","posture":"secure","pulse_seconds":5,"controller_code":"ctrl-hq-1","lock_relay":1,"dps_input":1,"rex_input":2,"lock_type":"maglock","dps_contact":"no","rex_contact":"nc"}`))
 	mgr.reconcile()
 
 	// The re-armed binding must reflect the new sense (proves it re-armed, since

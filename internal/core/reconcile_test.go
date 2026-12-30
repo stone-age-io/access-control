@@ -41,9 +41,9 @@ func TestPortalSteps(t *testing.T) {
 	for _, c := range []struct {
 		name, portal, want string
 	}{
-		{"type", `{"code":"front","type":"gate","location":"hq","posture":"secure","controller":"c","dpsInput":1}`, RearmType},
-		{"reader", `{"code":"front","type":"gate","location":"hq","posture":"secure","controller":"c","dpsInput":1,"readerAddress":3}`, RearmReader},
-		{"wiring", `{"code":"front","type":"gate","location":"hq","posture":"secure","controller":"c","dpsInput":2,"readerAddress":3}`, RearmHardware},
+		{"type", `{"code":"front","type":"gate","location":"hq","posture":"secure","controller_code":"c","dps_input":1}`, RearmType},
+		{"reader", `{"code":"front","type":"gate","location":"hq","posture":"secure","controller_code":"c","dps_input":1,"reader_address":3}`, RearmReader},
+		{"wiring", `{"code":"front","type":"gate","location":"hq","posture":"secure","controller_code":"c","dps_input":2,"reader_address":3}`, RearmHardware},
 	} {
 		apply(t, m, "portal.front", c.portal)
 		_, steps := m.PortalSteps("c", armed)
@@ -54,14 +54,14 @@ func TestPortalSteps(t *testing.T) {
 	}
 
 	// Posture is not part of what a portal is armed with.
-	apply(t, m, "portal.front", `{"code":"front","type":"gate","location":"hq","posture":"lockdown","controller":"c","dpsInput":2,"readerAddress":3}`)
+	apply(t, m, "portal.front", `{"code":"front","type":"gate","location":"hq","posture":"lockdown","controller_code":"c","dps_input":2,"reader_address":3}`)
 	if _, steps := m.PortalSteps("c", armed); steps[0].Arm {
 		t.Errorf("a posture change re-armed: %+v", steps)
 	}
 
 	// Reassigned elsewhere: disarm. A portal with no type yet is not armed.
-	apply(t, m, "portal.front", `{"code":"front","type":"gate","location":"hq","controller":"other"}`)
-	apply(t, m, "portal.side", `{"code":"side","location":"hq","controller":"c"}`)
+	apply(t, m, "portal.front", `{"code":"front","type":"gate","location":"hq","controller_code":"other"}`)
+	apply(t, m, "portal.side", `{"code":"side","location":"hq","controller_code":"c"}`)
 	disarm, steps = m.PortalSteps("c", armed)
 	if !slices.Equal(disarm, []string{"front"}) || len(steps) != 0 {
 		t.Errorf("reassigned: disarm %v steps %+v, want front disarmed and nothing armed", disarm, steps)
@@ -75,8 +75,8 @@ func TestPortalSteps(t *testing.T) {
 
 func TestAuxSteps(t *testing.T) {
 	m := NewModel()
-	apply(t, m, "auxout.gate", `{"code":"gate","location":"hq","controller":"c","relayIndex":3}`)
-	apply(t, m, "auxin.pir", `{"code":"pir","location":"hq","controller":"c","inputIndex":5}`)
+	apply(t, m, "auxout.gate", `{"code":"gate","location":"hq","controller_code":"c","relay_index":3}`)
+	apply(t, m, "auxin.pir", `{"code":"pir","location":"hq","controller_code":"c","input_index":5}`)
 	out, in := map[string]int{}, map[string]ArmedInput{}
 
 	dOut, dIn, outs, ins := m.AuxSteps("c", out, in)
@@ -89,8 +89,8 @@ func TestAuxSteps(t *testing.T) {
 		t.Errorf("unchanged: %+v %+v, want nothing to arm", outs, ins)
 	}
 
-	apply(t, m, "auxout.gate", `{"code":"gate","location":"hq","controller":"c","relayIndex":4}`)
-	apply(t, m, "auxin.pir", `{"code":"pir","location":"hq","controller":"c","inputIndex":5,"contact":"nc"}`)
+	apply(t, m, "auxout.gate", `{"code":"gate","location":"hq","controller_code":"c","relay_index":4}`)
+	apply(t, m, "auxin.pir", `{"code":"pir","location":"hq","controller_code":"c","input_index":5,"contact":"nc"}`)
 	if _, _, outs, ins := m.AuxSteps("c", out, in); outs[0].Rearm != RearmWiring || ins[0].Rearm != RearmWiring {
 		t.Errorf("rewired: %+v %+v, want both re-armed", outs, ins)
 	}
@@ -160,7 +160,7 @@ func TestHoldAndStatus(t *testing.T) {
 	}
 
 	// An auto schedule that is not loaded: posture indeterminate, keep the hold.
-	apply(t, m, "portal.front", `{"code":"front","type":"door","location":"hq","posture":"secure","controller":"c","autoPosture":"unlocked","autoSchedule":"ghost"}`)
+	apply(t, m, "portal.front", `{"code":"front","type":"door","location":"hq","posture":"secure","controller_code":"c","auto_posture":"unlocked","auto_schedule_code":"ghost"}`)
 	p.ClearOverride("front")
 	if _, ok := p.Hold(m, "front", t0); ok {
 		t.Error("an unresolved auto schedule should keep the previous hold")

@@ -43,7 +43,7 @@ What it never does:
 
 - **Write PocketBase.** It has no database. Runtime posture overrides are
   operational state in memory and are never written back.
-- **Own arm-state.** It reads an area's `arm`, `autoArm` and `armOverride`
+- **Own arm-state.** It reads an area's `arm`, `auto_arm` and `arm_override`
   from policy and resolves them, but arming, disarming, entry-disarm and the
   one-shot release are record writes that accessd makes. There is no
   `cmd.arm`.
@@ -291,9 +291,9 @@ reboot.
 So after every live sync the controller also writes `policy.bindings.path`
 (default `./data/bindings.json`), whatever `policy.cache.enabled` says. It
 holds only this controller's `portal.*` records, each cut down to the fields
-that arm hardware: `code`, `type`, `location`, `controller`, `lockRelay`,
-`lockType`, `dpsInput`, `rexInput`, `dpsContact`, `rexContact` and
-`readerAddress`. No posture, no schedule, no credential, user, group or area.
+that arm hardware: `code`, `type`, `location`, `controller_code`, `lock_relay`,
+`lock_type`, `dps_input`, `rex_input`, `dps_contact`, `rex_contact` and
+`reader_address`. No posture, no schedule, no credential, user, group or area.
 It is rewritten only when those fields change.
 
 On a boot where the full cache is off or refused, the controller replays it
@@ -374,7 +374,7 @@ The runtime ([`runtime.go`](../internal/controller/runtime.go)) is one event
 loop over taps, door inputs and the hold-eval tick. For each tap it:
 
 1. resolves the portal's **effective posture**: a command override, else the
-   scheduled `autoPosture` while its `autoSchedule` window is open, else the
+   scheduled `auto_posture` while its `auto_schedule_code` window is open, else the
    standing posture;
 2. calls `policy.Decide` with the portal's location timezone;
 3. records the decision for the status page and logs `tap decided`;
@@ -397,7 +397,7 @@ collapses to one pass, and runs off the watch goroutine.
 | :--- | :--- | :--- |
 | `PortalManager` | Portals whose `controller` is this code and that have a type | Arms the lock relay and DPS/REX inputs, then the reader. Re-arms when the type, `reader_address`, relay or input index, or wiring sense changes. Disarms a portal that leaves. |
 | `AuxManager` | `aux_input` and `aux_output` records bound to this code | Arms the line. Re-arms when the index (or an input's contact sense) changes. |
-| `AreaManager` | Areas with a member aux input **or** portal on this box | Writes this box's arm shadow `area.{controller}.{code}` with the full participant set (`peers`). Also runs on every hold-eval tick, so a scheduled-arm boundary refreshes with no policy event. It rewrites a shadow only when its state, provenance or peers change, so `updatedAt` is the time of the last change. |
+| `AreaManager` | Areas with a member aux input **or** portal on this box | Writes this box's arm shadow `area.{controller}.{code}` with the full participant set (`peer_controller_codes`). Also runs on every hold-eval tick, so a scheduled-arm boundary refreshes with no policy event. It rewrites a shadow only when its state, provenance or peers change, so `updated_at` is the time of the last change. |
 
 A portal whose hardware or reader fails to arm is left fully unarmed and
 retried on the **next policy change**, not on a timer (`failed to arm portal
@@ -540,7 +540,7 @@ location, reader, driver and model, and two badges:
 | `DEFAULT-DENY · policy not loaded` | State `loading`. |
 | `NATS connected` / `NATS disconnected` | The live connection state. |
 
-**Identity & connectivity.** `controller`, `location`, `subjects.app`,
+**Identity & connectivity.** `code`, `location`, `subjects.app`,
 `reader / driver (model)`, the NATS server URL (or `disconnected`) with the
 reconnect count, and process uptime.
 
@@ -611,18 +611,18 @@ the Go structs in [`diag.go`](../internal/diag/diag.go) and
 
 ```json
 {
-  "generatedAt": "2026-10-08T14:02:11Z",
+  "generated_at": "2026-10-08T14:02:11Z",
   "identity": {
-    "controller": "ctrl-hq-1", "location": "hq", "subjectsApp": "acc",
+    "code": "ctrl-hq-1", "location": "hq", "subjects_app": "acc",
     "driver": "gpio", "model": "kincony-server-mini", "reader": "osdp",
-    "startedAt": "2026-10-08T10:50:07Z", "uptime": "3h12m4s"
+    "started_at": "2026-10-08T10:50:07Z", "uptime": "3h12m4s"
   },
-  "build": { "goVersion": "go1.26.0", "revision": "2d49ce6…", "time": "2026-10-07T09:12:00Z", "modified": false },
+  "build": { "go_version": "go1.26.0", "revision": "2d49ce6…", "time": "2026-10-07T09:12:00Z", "modified": false },
   "nats": { "connected": true, "url": "tls://nats.example.com:4222", "reconnects": 1 },
   "policy": {
-    "synced": true, "state": "synced", "syncedAt": "0001-01-01T00:00:00Z",
+    "synced": true, "state": "synced", "synced_at": "0001-01-01T00:00:00Z",
     "counts": {
-      "areas": 1, "auxInputs": 2, "auxOutputs": 1, "bindings": 4, "controllers": 2,
+      "areas": 1, "aux_inputs": 2, "aux_outputs": 1, "bindings": 4, "controllers": 2,
       "credentials": 120, "groups": 6, "holidays": 10, "portals": 4, "roles": 5,
       "schedules": 3, "users": 95
     }
@@ -630,37 +630,37 @@ the Go structs in [`diag.go`](../internal/diag/diag.go) and
   "portals": [{
     "code": "lobby-main", "type": "door", "location": "hq", "armed": true,
     "posture": "secure", "source": "standing", "door": "closed", "held": false,
-    "override": "", "authOpen": false,
-    "lockRelay": 1, "dpsInput": 1, "rexInput": 2, "heldOpenSeconds": 30,
-    "readerAddress": 0,
-    "maglock": false, "dpsInvert": false, "rexInvert": false, "rexUnlock": false
+    "override": "", "auth_open": false,
+    "lock_relay": 1, "dps_input": 1, "rex_input": 2, "held_open_seconds": 30,
+    "reader_address": 0,
+    "maglock": false, "dps_invert": false, "rex_invert": false, "rex_unlock": false
   }],
   "fire": null,
-  "auxOutputs": [{ "code": "lobby-gate", "location": "hq", "energized": false, "active": false }],
-  "auxInputs": [],
+  "aux_outputs": [{ "code": "lobby-gate", "location": "hq", "energized": false, "active": false }],
+  "aux_inputs": [],
   "decisions": [{
-    "at": "2026-10-08T14:01:58Z", "portal": "lobby-main", "cred": "CARD-001",
-    "user": "<cardholder id>", "allow": true, "reason": "allow_grant"
+    "at": "2026-10-08T14:01:58Z", "portal_code": "lobby-main", "cred": "CARD-001",
+    "user_code": "9KD-4PX", "allow": true, "reason": "allow_grant"
   }],
-  "alarms": [{ "at": "2026-10-08T13:40:02Z", "portal": "lobby-main", "kind": "held" }]
+  "alarms": [{ "at": "2026-10-08T13:40:02Z", "thing_code": "lobby-main", "kind": "held" }]
 }
 ```
 
 Notes for scripts:
 
 - `policy.state` is `synced`, `cached` or `loading`. `policy.synced` is true
-  only for `synced`. `syncedAt` is the cache's freshness time and is the zero
+  only for `synced`. `synced_at` is the cache's freshness time and is the zero
   time unless the state is `cached`.
 - `portals` and `fire` are `null` when empty, and `decisions` is left out.
   `fire` lists only active locations.
 - For a portal with `armed: false`, the live fields (`posture`, `source`,
-  `door`, `held`, `override`, `authOpen`) are empty or false. The binding
+  `door`, `held`, `override`, `auth_open`) are empty or false. The binding
   fields are still filled.
 - An aux point carries both `energized` and `active`. `energized` applies to
   outputs and `active` to inputs.
 - `decisions` and `alarms` are newest first, at most 50 each.
 - Only the ESP32 board has `board`: `freeRam`, `lowestRam` (the least since it
-  started) and `freePsram` in bytes, and `resetReason`, why it last started: 1
+  started) and `freePsram` in bytes, and `reset_reason`, why it last started: 1
   is power, 3 a restart it asked for, 4 to 7 a crash, 9 a supply that dipped.
 
 ### Field troubleshooting
@@ -674,7 +674,7 @@ Notes for scripts:
 | A portal shows `bound, not armed` | Search the logs for `failed to arm portal hardware` or `failed to arm portal reader`. Usual causes: a relay or input index not on the board, a busy GPIO line, an OSDP `reader_address` of `-1` under `reader: osdp`, an address shared with another portal, or a portal with no type. It retries only on the next policy change, so fix the record and save it. |
 | Portal is armed but taps never reach the decision list | Under `nats`, publish to the exact `acc.{location}.tap.{type}.{thing}`. Under `osdp`, check `reader_address` against the reader's PD address and the logs for `card read from unmapped PD address`. |
 | Every tap denies | Read the reason code. `deny_unknown_credential` means the credential value is not in policy (OSDP reads arrive as lowercase hex). Compare the Policy tiles with what you expect. |
-| `door` stays `unknown` | `driver: mock`, no DPS wired (`dpsInput` is 0), or no DPS edge since boot. |
+| `door` stays `unknown` | `driver: mock`, no DPS wired (`dps_input` is 0), or no DPS edge since boot. |
 | `door` reads `open` with the door shut | The contact sense is inverted. Set `dps_contact` on the portal; do not rewire. |
 | Posture shows `override` | A `cmd.posture` is in force. Send `posture: "clear"` to revert. |
 | The door opens with no tap listed | The posture is `unlocked` (the strike is held), a REX with `rex_unlock` pulsed it, or a `cmd.grant` opened it (commanded grants are not listed). |
@@ -743,7 +743,7 @@ Lines worth searching for:
 | `refusing command: policy not synced` | A `cmd.posture` or `cmd.grant` arrived before policy. |
 | `policy cache too stale; refusing it (fail-secure default-deny)` | The snapshot was older than `maxAge`. |
 | `NATS not reachable at startup; retrying in background` | Cold boot with no server. |
-| `tap decided` | One per tap: `portal`, `cred`, `allow`, `reason`, `user`. |
+| `tap decided` | One per tap: `portal`, `cred`, `allow`, `reason`, `userCode`. |
 | `failed to arm portal hardware; will retry on next policy change` | A portal stayed unarmed. |
 | `portal location differs from controller location` | The portal will not receive commands or fire. |
 | `tap queue full; dropping tap` | The tap loop fell behind. |

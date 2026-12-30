@@ -26,12 +26,12 @@ func newDisarmer(t *testing.T, result bool, ferr error) (*Disarmer, *[]disarmCal
 func TestProcessGrantDisarms(t *testing.T) {
 	d, calls := newDisarmer(t, true, nil)
 	status, err := d.process("acc.hq.evt.door.lobby-main.tap",
-		[]byte(`{"user":"u_alice","allow":true,"reason":"allow_grant","ts":"2026-01-05T14:00:00Z"}`))
+		[]byte(`{"user_code":"9KD-4PX","allow":true,"reason":"allow_grant","ts":"2026-01-05T14:00:00Z"}`))
 	if err != nil || status != "disarmed" {
 		t.Fatalf("process = (%q,%v), want (disarmed,nil)", status, err)
 	}
-	if len(*calls) != 1 || (*calls)[0].portal != "lobby-main" || (*calls)[0].user != "u_alice" {
-		t.Errorf("disarm calls = %+v, want one (lobby-main,u_alice)", *calls)
+	if len(*calls) != 1 || (*calls)[0].portal != "lobby-main" || (*calls)[0].user != "9KD-4PX" {
+		t.Errorf("disarm calls = %+v, want one (lobby-main,9KD-4PX)", *calls)
 	}
 }
 
@@ -39,7 +39,7 @@ func TestProcessGrantDisarms(t *testing.T) {
 func TestProcessDenyNoDisarm(t *testing.T) {
 	d, calls := newDisarmer(t, true, nil)
 	status, err := d.process("acc.hq.evt.door.lobby-main.tap",
-		[]byte(`{"user":"u_alice","allow":false,"reason":"deny_no_access","ts":"2026-01-05T14:00:00Z"}`))
+		[]byte(`{"user_code":"9KD-4PX","allow":false,"reason":"deny_no_access","ts":"2026-01-05T14:00:00Z"}`))
 	if err != nil || status != "skip" {
 		t.Fatalf("process = (%q,%v), want (skip,nil)", status, err)
 	}
@@ -95,7 +95,7 @@ func TestProcessSkipsNonTap(t *testing.T) {
 		"acc.hq.evt.fire",
 		"acc.hq.evt",
 	} {
-		status, err := d.process(subj, []byte(`{"allow":true,"user":"u_alice","reason":"allow_grant"}`))
+		status, err := d.process(subj, []byte(`{"allow":true,"user_code":"9KD-4PX","reason":"allow_grant"}`))
 		if err != nil || status != "skip" {
 			t.Errorf("process(%q) = (%q,%v), want (skip,nil)", subj, status, err)
 		}
@@ -109,7 +109,7 @@ func TestProcessSkipsNonTap(t *testing.T) {
 func TestProcessNonEntryPortalSkips(t *testing.T) {
 	d, _ := newDisarmer(t, false, nil) // no-op: not an entry door
 	status, err := d.process("acc.hq.evt.door.lobby-main.tap",
-		[]byte(`{"user":"u_alice","allow":true,"reason":"allow_grant","ts":"2026-01-05T14:00:00Z"}`))
+		[]byte(`{"user_code":"9KD-4PX","allow":true,"reason":"allow_grant","ts":"2026-01-05T14:00:00Z"}`))
 	if err != nil || status != "skip" {
 		t.Errorf("process = (%q,%v), want (skip,nil)", status, err)
 	}
@@ -119,7 +119,7 @@ func TestProcessNonEntryPortalSkips(t *testing.T) {
 func TestProcessDisarmErrorNaks(t *testing.T) {
 	d, _ := newDisarmer(t, false, errors.New("db down"))
 	if _, err := d.process("acc.hq.evt.door.lobby-main.tap",
-		[]byte(`{"user":"u_alice","allow":true,"reason":"allow_grant","ts":"2026-01-05T14:00:00Z"}`)); err == nil {
+		[]byte(`{"user_code":"9KD-4PX","allow":true,"reason":"allow_grant","ts":"2026-01-05T14:00:00Z"}`)); err == nil {
 		t.Fatal("want error (Nak) on disarm failure, got nil")
 	}
 }

@@ -18,10 +18,10 @@ func TestApplyReportsProblems(t *testing.T) {
 		name, key, value string
 		applied, problem bool
 	}{
-		{"good record", "role.staff", `{"code":"staff","groups":["g"]}`, true, false},
+		{"good record", "role.staff", `{"code":"staff","group_codes":["g"]}`, true, false},
 		{"malformed keeps previous", "role.staff", `{not json`, false, true},
 		{"bad timezone applies as UTC", "location.hq", `{"code":"hq","timezone":"Mars/Olympus"}`, true, true},
-		{"bad validity date drops the credential", "cred.c1", `{"value":"c1","user":"u1","status":"active","validFrom":"soon"}`, false, true},
+		{"bad validity date drops the credential", "cred.c1", `{"value":"c1","user_code":"u1","status":"active","valid_from":"soon"}`, false, true},
 		{"unknown key", "nope.x", `{}`, false, true},
 	} {
 		applied, err := m.Apply(c.key, []byte(c.value))
@@ -53,12 +53,12 @@ func TestCredentialsAndUsersInRecords(t *testing.T) {
 		{"location.hq", `{"code":"hq","timezone":"UTC"}`},
 		{"sched.always", `{"code":"always","windows":[{"days":[0,1,2,3,4,5,6],"start":"00:00","end":"24:00"}]}`},
 		{"portal.front", `{"code":"front","type":"door","location":"hq","posture":"secure"}`},
-		{"group.all", `{"code":"all","portals":["front"],"schedule":"always"}`},
-		{"role.staff", `{"code":"staff","groups":["all"]}`},
-		{"user.u1", `{"id":"u1","status":"active","roles":["staff"]}`},
-		{"cred.c1", `{"value":"c1","user":"u1","status":"active"}`},
+		{"group.all", `{"code":"all","portal_codes":["front"],"schedule_code":"always"}`},
+		{"role.staff", `{"code":"staff","group_codes":["all"]}`},
+		{"user.u1", `{"code":"u1","status":"active","role_codes":["staff"]}`},
+		{"cred.c1", `{"value":"c1","user_code":"u1","status":"active"}`},
 		// Filed under a key that does not match: reads as absent.
-		{"cred.c2", `{"value":"c9","user":"u1","status":"active"}`},
+		{"cred.c2", `{"value":"c9","user_code":"u1","status":"active"}`},
 	} {
 		if ok, err := m.Apply(rec[0], []byte(rec[1])); !ok || err != nil {
 			t.Fatalf("Apply(%s) = %v, %v", rec[0], ok, err)
@@ -71,7 +71,7 @@ func TestCredentialsAndUsersInRecords(t *testing.T) {
 		t.Errorf("counts = %v, want 2 credentials, 1 user", c)
 	}
 	at := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
-	if d := m.Decide("secure", "c1", "front", at); !d.Allow || d.User != "u1" {
+	if d := m.Decide("secure", "c1", "front", at); !d.Allow || d.UserCode != "u1" {
 		t.Errorf("c1: %+v, want an allow for u1", d)
 	}
 	for _, cred := range []string{"c2", "c9"} {
@@ -98,15 +98,15 @@ func (failingRecords) Delete(string) error             { return errors.New("log 
 // A write that fails is reported, never swallowed: a credential not stored is
 // not applied, and one not deleted is still there.
 func TestRecordsWriteFailures(t *testing.T) {
-	r := failingRecords{"cred.c1": []byte(`{"value":"c1","user":"u1","status":"active"}`)}
+	r := failingRecords{"cred.c1": []byte(`{"value":"c1","user_code":"u1","status":"active"}`)}
 	m := NewModelWith(r)
-	if ok, err := m.Apply("cred.c2", []byte(`{"value":"c2","user":"u1","status":"active"}`)); ok || err == nil {
+	if ok, err := m.Apply("cred.c2", []byte(`{"value":"c2","user_code":"u1","status":"active"}`)); ok || err == nil {
 		t.Errorf("Apply on a full log = %v, %v; want not applied, with an error", ok, err)
 	}
 	if known, err := m.Remove("cred.c1"); !known || err == nil {
 		t.Errorf("Remove on a full log = %v, %v; want an error", known, err)
 	}
-	if _, err := m.Apply("cred.c1", []byte(`{"value":"c1","validFrom":"soon"}`)); err == nil || !strings.Contains(err.Error(), "dropping it failed") {
+	if _, err := m.Apply("cred.c1", []byte(`{"value":"c1","valid_from":"soon"}`)); err == nil || !strings.Contains(err.Error(), "dropping it failed") {
 		t.Errorf("a bad date on a full log: %v, want the failed drop reported", err)
 	}
 	if c := m.Counts(); c["credentials"] != -1 {
@@ -122,10 +122,10 @@ func TestBadDateDropsOldCredential(t *testing.T) {
 		{"location.hq", `{"code":"hq","timezone":"UTC"}`},
 		{"sched.always", `{"code":"always","windows":[{"days":[0,1,2,3,4,5,6],"start":"00:00","end":"24:00"}]}`},
 		{"portal.front", `{"code":"front","type":"door","location":"hq","posture":"secure"}`},
-		{"group.all", `{"code":"all","portals":["front"],"schedule":"always"}`},
-		{"role.staff", `{"code":"staff","groups":["all"]}`},
-		{"user.u1", `{"id":"u1","status":"active","roles":["staff"]}`},
-		{"cred.c1", `{"value":"c1","user":"u1","status":"active"}`},
+		{"group.all", `{"code":"all","portal_codes":["front"],"schedule_code":"always"}`},
+		{"role.staff", `{"code":"staff","group_codes":["all"]}`},
+		{"user.u1", `{"code":"u1","status":"active","role_codes":["staff"]}`},
+		{"cred.c1", `{"value":"c1","user_code":"u1","status":"active"}`},
 	} {
 		if ok, err := m.Apply(r[0], []byte(r[1])); !ok || err != nil {
 			t.Fatalf("Apply(%s) = %v, %v", r[0], ok, err)
@@ -135,7 +135,7 @@ func TestBadDateDropsOldCredential(t *testing.T) {
 	if d := m.Decide("secure", "c1", "front", at); !d.Allow {
 		t.Fatalf("before: %s, want a grant", d.Reason)
 	}
-	m.Apply("cred.c1", []byte(`{"value":"c1","user":"u1","status":"active","validUntil":"never"}`))
+	m.Apply("cred.c1", []byte(`{"value":"c1","user_code":"u1","status":"active","valid_until":"never"}`))
 	if d := m.Decide("secure", "c1", "front", at); d.Allow {
 		t.Errorf("after a bad date: %s, want a deny", d.Reason)
 	}

@@ -12,6 +12,55 @@ record for that period, and this file starts where the versioned releases do.
 
 ## [Unreleased]
 
+**Upgrade `accessd` and every controller together.** The policy has new field names,
+so a controller of another version lets go of its doors until it is upgraded too: no
+card opens them, and a maglock may lose its power. Do it while somebody can watch the
+doors with one. A KinCony F8 gets its firmware from the console once `accessd` runs.
+Make a backup of `accessd`'s data first, and change anything of your own that reads or
+sends the messages below.
+
+### Added
+
+- **Every cardholder has a code**, such as `9KD-4PX`. It is made when you add them,
+  unless you type one, and it never changes. An employee number stays in External ID,
+  where you can change it. See [A person's code](docs/operators.md#a-persons-code).
+  - **On upgrade**, a person's code is their External ID, if that can be a code, nobody
+    else has it, and it is not the value of one of their cards. Everybody else gets a
+    generated one.
+  - **External ID is now unique.** If two people have the same one, the older record
+    keeps it. The other is cleared, and the log of `accessd` names them.
+- **Export** on the Cardholders page: a CSV of the active people with `code`,
+  `external_id`, `name` and `email`. Import it in the kiosk, so that a person has one
+  code in both.
+- **`actor` and `actor_name` on an event**: the operator who sent the command.
+
+### Changed
+
+- **Breaking: field names in every message, bucket and webhook.** They are all
+  `snake_case`, and a field that names another record ends in `_code`: `controller` is
+  `controller_code`, and an intrusion alarm's `point` is `point_code`. The old names
+  stop at once. [The wire protocol](docs/protocol.md) lists each one, and the reason is
+  ADR 0013 in platform-docs.
+  - **A tap names the person by `user_code`**, not `user` with a record id.
+  - **A command from a badge carries `user_code`.** `actor` is only for an operator, and
+    is their record id, not their email.
+  - **The webhook sends `location_code`, `thing_code` and `thing_type`.**
+  - The status page's `/status.json` and the health reply change in the same way.
+- **The `events` column `user` is now `user_code`.** The upgrade changes the rows it
+  has. A stored message in the event stream keeps its old names.
+- **The import takes `code` and `external_id` as two columns.** Before, both meant the
+  employee number. It finds a person by the first of code, employee number and email
+  that the row fills in, and never changes a code.
+- **A controller discards the policy it cached before the upgrade.** One that starts
+  without the network then refuses every card until it has connected once.
+
+### Fixed
+
+- **A card's value can't be its holder's own code.** Codes are in every event, so
+  anybody who could read events could copy such a card.
+- **The cardholder form says that a badge login needs an email address.** Since 0.3.0 it
+  only said that the record could not be saved.
+
 ## [0.10.1] - 2026-12-28
 
 The programs and the F8's firmware do the same as in 0.10.0: there is no need to

@@ -82,11 +82,11 @@ func TestLivenessOnlineEmitsOncePerTransition(t *testing.T) {
 	if ev.body["status"] != "online" {
 		t.Errorf("status = %v, want online", ev.body["status"])
 	}
-	// lastSeen is RFC 3339, as every time in a payload, not PocketBase's
+	// last_seen is RFC 3339, as every time in a payload, not PocketBase's
 	// "2006-01-02 15:04:05.000Z".
-	ls, _ := ev.body["lastSeen"].(string)
+	ls, _ := ev.body["last_seen"].(string)
 	if _, err := time.Parse(time.RFC3339Nano, ls); err != nil {
-		t.Errorf("lastSeen = %q, not RFC 3339: %v", ls, err)
+		t.Errorf("last_seen = %q, not RFC 3339: %v", ls, err)
 	}
 }
 

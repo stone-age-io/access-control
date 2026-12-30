@@ -32,7 +32,7 @@ func TestPortalStatusRoundTrip(t *testing.T) {
 // the UI; pin them.
 func TestPortalStatusJSONShape(t *testing.T) {
 	b, _ := json.Marshal(PortalStatus{Code: "c", Door: DoorClosed, Posture: "secure", Source: PostureSourceStanding})
-	const want = `{"code":"c","location":"","controller":"","door":"closed","posture":"secure","source":"standing","held":false,"updatedAt":""}`
+	const want = `{"code":"c","location":"","controller_code":"","door":"closed","posture":"secure","source":"standing","held":false,"updated_at":""}`
 	if string(b) != want {
 		t.Errorf("json = %s, want %s", b, want)
 	}

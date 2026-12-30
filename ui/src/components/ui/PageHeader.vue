@@ -16,7 +16,7 @@ defineProps<{ title: string; subtitle?: string }>()
       <h1 class="text-3xl font-bold">{{ title }}</h1>
       <p v-if="subtitle" class="text-base-content/70 mt-1">{{ subtitle }}</p>
     </div>
-    <div class="flex items-center gap-2 w-full sm:w-auto">
+    <div class="flex sm:flex-wrap sm:justify-end items-center gap-2 w-full sm:w-auto">
       <slot name="actions" />
       <HelpButton />
     </div>

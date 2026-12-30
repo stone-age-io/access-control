@@ -143,7 +143,7 @@ documented contract on the per-tap hot path, and an area has no posture gate and
 `DecideArea(p, loc, cred, area, action, atUTC)` and `DecideOutput(p, loc, cred, output, atUTC)`
 (`decide_targets.go`). All three share the credential/user ladder (`subjectFor`), so "is this pass usable" has one
 implementation rather than three that can drift toward allow. Arm and disarm are **separate rights**
-(`AccessGroup.CanArm`/`CanDisarm`, flattened from the wire's `areaRights` by `policy.ArmRights`): disarming turns
+(`AccessGroup.CanArm`/`CanDisarm`, flattened from the wire's `area_rights` by `policy.ArmRights`): disarming turns
 intrusion detection off, and "may lock up but not silence the building" is a real role. An empty rights list grants
 neither and reports `deny_no_area_right`, distinct from `deny_no_access`, so a group with areas and no rights is
 diagnosable rather than silent.
@@ -155,11 +155,11 @@ fields anyway so an OSDP keypad arming a partition at the reader needs no wire c
 
 **Evaluation order is the contract — deny-overrides come first** (see the doc comment on `Decide`):
 unknown portal → posture gate (disabled/lockdown deny; `unlocked`/`free_access` allow without consulting the
-credential; secure continues) → credential/user status (incl. credential `validFrom`/`validUntil` bounds) → grant
+credential; secure continues) → credential/user status (incl. credential `valid_from`/`valid_until` bounds) → grant
 walk (a group containing the portal whose schedule window is open *and the day isn't a holiday the schedule
 observes*). Everything unrecognized or not-yet-synced **fails closed (deny)**. A zero `Policy{}` default-denies
 everything. The **effective posture** fed to the gate is resolved by the controller (command override → scheduled
-posture `autoPosture` while `autoSchedule` is open → standing `posture`), so `Decide` stays pure.
+posture `auto_posture` while `auto_schedule_code` is open → standing `posture`), so `Decide` stays pure.
 
 Two postures both "allow without consulting the credential" but differ physically (the controller owns this, not
 `Decide`): `free_access` opens on any tap with the strike pulsing (door stays closed, every entry logged);
@@ -167,7 +167,7 @@ Two postures both "allow without consulting the credential" but differ physicall
 `allow_posture_*` tap proves nothing about who tapped** — anything downstream that treats a tap as proof of a
 cardholder must require `allow_grant`, the one allow reached through the credential ladder. The entry-disarm sink
 once checked only for an allow with a credential value and so let any card disarm the area behind a `free_access`
-entry door. The `evt.tap` event names the cardholder by `user` and never carries the credential value (ADR 0010
+entry door. The `evt.tap` event names the cardholder by `user_code` and never carries the credential value (ADR 0010
 rule 7 in platform-docs): the value stays in the controller's diagnostics ring and its `tap decided` log line.
 
 **A commanded grant passes the posture gate too.** `cmd.grant` carries no credential, so it gets its own pure
@@ -202,9 +202,15 @@ events collection (UI) ◄── internal/audit ◄── ACC_EVENTS JetStream �
   so without it a credential revoked offline stayed live at the edge until a restart. `SyncAll` skips keys that
   already hold their payload (like `publish`), so a resync that finds nothing missed wakes no controller.
 - **Wire contract** (`internal/policykv`) is the shared JSON shape + key scheme between mirror (writer) and
-  PolicyStore (reader). Key = `<prefix><natural-key>`, e.g. `cred.CARD-001`, `portal.lobby-main`, `user.<pbid>`.
-  **Cross-references are stored as stable codes** (or credential value / cardholder id), never PocketBase ids,
+  PolicyStore (reader). Key = `<prefix><natural-key>`, e.g. `cred.CARD-001`, `portal.lobby-main`, `user.<code>`.
+  **Cross-references are stored as stable codes** (or a credential value), never PocketBase ids,
   so KV stays human-readable and self-contained.
+  **Field names follow ADR 0013**: `snake_case`; `code` and `location` are about the record the value describes,
+  and another record is `<kind>_code` or `<kind>_codes`. `policykv.Format` goes up when a change makes an old value
+  unreadable: a controller then discards the policy it cached.
+- **People have codes** (`internal/people`, hooks, so every writer obeys): generated `XXX-XXX` when blank, unique
+  whatever the case, never changed, and never the value of that person's own card. An employee number is
+  `external_id`, which is optional and editable.
 - **PolicyStore** (`internal/controller/policystore.go`) watches `WatchAll` and applies each record to a
   `core.Model` (`internal/core/model.go`: the parsed maps and the questions asked of them, pure, no I/O) behind
   an RWMutex; the store keeps the watch, cache, metrics and logging. Credentials and users are not parsed maps:
@@ -241,7 +247,7 @@ events collection (UI) ◄── internal/audit ◄── ACC_EVENTS JetStream �
   **exception-only** (a used grant emits nothing, so the happy path adds no volume) and rides the **existing
   hold-eval tick** rather than a per-grant timer: the controller keeps exactly three timers by design, and since
   the grace window and the tick are both 10s it lands 10–20s late — the same sampling trade scheduled-posture
-  holds already accept. An open is observable only when the portal's binding declares a `dpsInput` **and** the box
+  holds already accept. An open is observable only when the portal's binding declares a `dps_input` **and** the box
   has a door-input driver, so `sweepNoEntry` checks both, or it would fire on every grant; under `driver: mock` (no
   inputs: every demo and dev box) no `no_entry` is ever emitted. The hardware binding (logical relay/input indices,
   held-open threshold) rides policy on the portal record, never the pure `policy.Decide`; the box maps logical
@@ -261,11 +267,11 @@ events collection (UI) ◄── internal/audit ◄── ACC_EVENTS JetStream �
 - **AreaManager** (`internal/controller/areamanager.go`) — the arming sibling of AuxManager. The desired set is
   every area with a member `aux_input` **or portal** on this box (`PolicyStore.AreasForController`/`AreaControllers`
   union both kinds); for each it resolves the
-  effective arm-state (`ResolveArmState`: `armOverride` → scheduled `autoArm` → standing `arm`, fail-safe to
+  effective arm-state (`ResolveArmState`: `arm_override` → scheduled `auto_arm` → standing `arm`, fail-safe to
   disarmed) and writes a **per-controller arm shadow** to ACC_STATUS (`area.{controller}.{areacode}`), stamping
-  the full participant set (`peers`) so the console can tell "all armed" from "a box never reported." It reconciles
+  the full participant set (`peer_controller_codes`) so the console can tell "all armed" from "a box never reported." It reconciles
   on policy change *and* on the runtime's hold-eval tick (so scheduled-arm boundaries refresh — **no new timer**),
-  rewrites a shadow only when its arm/source/peers change (it once re-stamped `updatedAt` every tick, which defeated
+  rewrites a shadow only when its arm/source/peers change (it once re-stamped `updated_at` every tick, which defeated
   the StatusWriter's value dedup and put every area key on every box every 10s), and drops a shadow when an area
   leaves the box. That shadow is also where an arm/disarm becomes an **event**:
   all four paths that change arm-state (the operator route, entry-disarm, the one-shot release, and a scheduled
@@ -284,11 +290,11 @@ events collection (UI) ◄── internal/audit ◄── ACC_EVENTS JetStream �
   by `point_type`), and a **portal** trip (`runtime.maybeForcedIntrusion` at the `forced` site — a member portal's
   unauthorized open while armed; a grant/REX open is normal passage and never trips). Entry-disarm is the inverse,
   and lives **centrally** (durable arm-state, area spans boxes): accessd's `internal/disarm` sink, not the
-  controller, writes `armOverride: disarmed` on a credential grant at a `disarm_on_grant` portal — a tap event
+  controller, writes `arm_override: disarmed` on a credential grant at a `disarm_on_grant` portal — a tap event
   with `reason: allow_grant`, never a posture allow (whose credential was never checked) or a command grant. A disarm
   override (manual or entry-disarm) on a *scheduled* area is **one-shot**: accessd's `internal/armrelease` sweep
-  clears it once the area's base arm-state (scheduled `autoArm`/standing, override excluded) is disarmed, so
-  scheduled auto-arm + entry-disarm loops without an operator clearing it daily (an area with no `autoSchedule`
+  clears it once the area's base arm-state (scheduled `auto_arm`/standing, override excluded) is disarmed, so
+  scheduled auto-arm + entry-disarm loops without an operator clearing it daily (an area with no `auto_schedule_code`
   stays disarmed until cleared).
 - **Audit** (`internal/audit`) — JetStream is the system of record for events; the PocketBase `events`
   collection is a rebuildable projection. Durable consumer, at-least-once made idempotent: each row carries
@@ -297,9 +303,9 @@ events collection (UI) ◄── internal/audit ◄── ACC_EVENTS JetStream �
   Because the projection is rebuildable, an optional daily 03:00 prune (`RegisterPrune`, gated on
   `accessd.eventRetentionDays`, **off by default = keep forever**) trims `events` older than the retention
   window — draining in bounded batches (it's high-volume, unlike the changelog's single-batch audit-log prune).
-  `user` stays the cardholder's record id (the join key); the consumer also writes `user_name`, resolved when it
-  projects (migration `1750000049`), so a rename never rewrites history and a deleted cardholder does not blank old
-  rows. Anything that is not a cardholder id leaves it empty, and the UI falls back to `user`.
+  `user_code` is the cardholder and `actor` the operator's record id, never an email or a name on the bus (ADR 0013).
+  The consumer also writes `user_name` and `actor_name`, resolved when it projects, so a rename never rewrites
+  history and a deleted person does not blank old rows. The UI falls back to the code or the id.
   **No new `kind` value has ever been added**: `kind` is a SelectField (a migration + UI filter change) while
   `type` is plain text, so the *pair* `(type, kind)` carries every newer shape — `(area, state)` is an arm
   transition, `(ctrl, state)` a liveness flip, `(door, alarm)` with `type: no_entry` a grant nobody used.
@@ -309,7 +315,7 @@ events collection (UI) ◄── internal/audit ◄── ACC_EVENTS JetStream �
   forever*: a log file filling from a single event. It happened twice from opposite directions. An emitter added
   values the schema did not have (`command`/`badge` on `cmd.grant`, shipped without a migration; widened by
   `1750000044`), and an unrelated feature reused the key for a different question (the arm-transition event put the
-  shadow's `standing|scheduled|override` provenance under `source`; it is `armSource` now). Three defences, because
+  shadow's `standing|scheduled|override` provenance under `source`; it is `arm_source` now). Three defences, because
   the two causes were independent: the column's vocabulary is one thing — how an event *arrived*
   (`nats`/`osdp`/`command`/`badge`) — and arm provenance is not it; the consumer asks the *collection* whether a
   value is accepted before writing it, keeping an unknown one in `payload` rather than losing the row (the schema
@@ -376,7 +382,7 @@ events collection (UI) ◄── internal/audit ◄── ACC_EVENTS JetStream �
   never codes or hardware fields); `POST /api/badge/unlock/{portalId}` is a **remote unlock authorized by
   `policy.Decide`**, run over a live `policysnapshot` of ACC_POLICY (a short TTL cache, since `SnapshotKV` drains the
   whole keyspace and this is a button a visitor can tap). So remote unlock can never exceed what that badge opens in
-  person, and it emits the **existing `cmd.grant`** with `actor: badge:<cardholderId>` — no new subject, no edge
+  person, and it emits the **existing `cmd.grant`** with the holder's `user_code` — no new subject, no edge
   change. The snapshot cannot see a runtime `cmd.posture` override, so that half of the posture gate is enforced by
   the controller's `Runtime.Grant` (see "A commanded grant passes the posture gate too" above).
   A per-door `portals.allow_remote_unlock` (default false, not mirrored) gates it, because "may walk through"
@@ -585,7 +591,7 @@ events collection (UI) ◄── internal/audit ◄── ACC_EVENTS JetStream �
   who had never been issued one that their pass was "not currently valid"; a suspended cardholder gets no QR at all,
   since their screen must not look like a working badge.
   The QR fork is the security-relevant decision: a *visitor* pass carries the credential value (it must work at a
-  scanner, and lives hours), while every other badge carries the cardholder id — an identifier that opens nothing,
+  scanner, and lives hours), while every other badge carries the cardholder's record id — an identifier that opens nothing,
   because a staff badge hangs on a lanyard for years and gets photographed incidentally.
   `RegisterGuards` (registered at startup, not in `OnServe`, since it guards the *collection* API) binds the three
   invariants that keep an auth `cardholders` coherent: `bindPasswordFill` (a random password + `emailVisibility`,

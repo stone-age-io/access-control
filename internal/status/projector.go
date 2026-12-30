@@ -306,7 +306,7 @@ func rowFor(key string, value []byte) (row, bool) {
 			return row{}, false
 		}
 		// The area key is compound (area.<controller>.<code>), so take the bare code
-		// and controller from the value, not the key remainder. peers + source ride
+		// and controller from the value, not the key remainder. peer_controller_codes and source ride
 		// the payload (set above) for the console to aggregate by code.
 		r.code = as.Code
 		r.state = as.Arm
@@ -394,7 +394,7 @@ func (p *Projector) apply(key string, value []byte) {
 // from someone pressing a button. An area with no resolvable location cannot be
 // addressed on the wire and is skipped.
 //
-// That provenance goes out as `armSource`, NOT `source`, and the rename is
+// That provenance goes out as `arm_source`, NOT `source`, and the rename is
 // load-bearing. `events.source` is a select over reader transports and actors
 // (nats/osdp/command/badge) which the audit consumer fills from `body["source"]`,
 // so shipping arm provenance under that key handed it a value from an unrelated
@@ -411,11 +411,11 @@ func (p *Projector) emitArmTransition(r row, prev string) {
 		return
 	}
 	body, err := json.Marshal(map[string]any{
-		"arm":        r.state,
-		"previous":   prev,
-		"controller": r.controller,
-		"armSource":  str(r.payload["source"]),
-		"ts":         r.changed,
+		"arm":             r.state,
+		"previous":        prev,
+		"controller_code": r.controller,
+		"arm_source":      str(r.payload["source"]),
+		"ts":              r.changed,
 	})
 	if err != nil {
 		p.log.Error("status: failed to encode arm event", "key", r.key, "error", err)

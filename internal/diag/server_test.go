@@ -19,7 +19,7 @@ func (f fakeSource) Report() Report { return f.r }
 func sampleReport() Report {
 	return Report{
 		GeneratedAt: time.Unix(0, 0).UTC(),
-		Identity:    Identity{Controller: "ctrl-hq-1", Location: "hq", SubjectsApp: "acc", Driver: "mock", Reader: "nats", Uptime: "1m0s"},
+		Identity:    Identity{Code: "ctrl-hq-1", Location: "hq", SubjectsApp: "acc", Driver: "mock", Reader: "nats", Uptime: "1m0s"},
 		Build:       Build{GoVersion: "go1.26"},
 		NATS:        NATSStatus{Connected: true, URL: "nats://localhost:4222"},
 		Policy:      PolicyStatus{Synced: true, Counts: map[string]int{"portals": 1}},
@@ -29,7 +29,7 @@ func sampleReport() Report {
 		}},
 		Decisions: []controller.DecisionRecord{{
 			At: time.Unix(0, 0).UTC(), Portal: "lobby-main", Cred: "CARD-001",
-			User: "alice", Allow: true, Reason: "allow_grant",
+			UserCode: "alice", Allow: true, Reason: "allow_grant",
 		}},
 	}
 }
@@ -54,7 +54,7 @@ func TestStatusJSON(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if got.Identity.Controller != "ctrl-hq-1" || len(got.Portals) != 1 || len(got.Decisions) != 1 {
+	if got.Identity.Code != "ctrl-hq-1" || len(got.Portals) != 1 || len(got.Decisions) != 1 {
 		t.Errorf("decoded report = %+v, want ctrl-hq-1 with 1 portal and 1 decision", got)
 	}
 }

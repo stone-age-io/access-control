@@ -24,12 +24,12 @@ type (
 // diagnostics page. It carries only values — never the door monitor's timer or a
 // driver handle — so it is safe to read from the HTTP goroutine.
 type PortalLive struct {
-	Posture  string `json:"posture"`  // effective posture
-	Source   string `json:"source"`   // statuskv.PostureSource* — provenance of Posture
-	Door     string `json:"door"`     // statuskv.Door* (open/closed/unknown)
-	Held     bool   `json:"held"`     // held-open alarm currently active
-	Override string `json:"override"` // active runtime posture override ("" = none)
-	AuthOpen bool   `json:"authOpen"` // a grant/REX authorized-open window is currently open
+	Posture  string `json:"posture"`   // effective posture
+	Source   string `json:"source"`    // statuskv.PostureSource* — provenance of Posture
+	Door     string `json:"door"`      // statuskv.Door* (open/closed/unknown)
+	Held     bool   `json:"held"`      // held-open alarm currently active
+	Override string `json:"override"`  // active runtime posture override ("" = none)
+	AuthOpen bool   `json:"auth_open"` // a grant/REX authorized-open window is currently open
 }
 
 // RuntimeSnapshot is a read-only copy of the runtime's live state at an instant,
@@ -37,8 +37,8 @@ type PortalLive struct {
 type RuntimeSnapshot struct {
 	Portals    map[string]PortalLive `json:"portals"` // keyed by driven portal code
 	Fire       map[string]bool       `json:"fire"`    // location -> fire input active (suppresses alarms)
-	AuxOutputs []AuxLive             `json:"auxOutputs"`
-	AuxInputs  []AuxLive             `json:"auxInputs"`
+	AuxOutputs []AuxLive             `json:"aux_outputs"`
+	AuxInputs  []AuxLive             `json:"aux_inputs"`
 	Decisions  []DecisionRecord      `json:"decisions"` // oldest first
 	Alarms     []AlarmRecord         `json:"alarms"`    // oldest first
 }

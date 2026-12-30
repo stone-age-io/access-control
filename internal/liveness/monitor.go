@@ -189,9 +189,9 @@ func (mon *Monitor) emitLiveness(rec *core.Record, status string) {
 		return
 	}
 	body, err := json.Marshal(map[string]any{
-		"status":   status,
-		"lastSeen": rfc3339(rec.GetDateTime("last_seen")),
-		"ts":       time.Now().UTC().Format(time.RFC3339),
+		"status":    status,
+		"last_seen": rfc3339(rec.GetDateTime("last_seen")),
+		"ts":        time.Now().UTC().Format(time.RFC3339),
 	})
 	if err != nil {
 		mon.log.Error("failed to encode liveness event", "code", rec.GetString("code"), "error", err)

@@ -57,7 +57,7 @@ type Source struct {
 func NewSource(cfg *config.Config, store *controller.PolicyStore, rt *controller.Runtime, nc *nats.Conn, startedAt time.Time) *Source {
 	return &Source{
 		ident: Identity{
-			Controller:  cfg.Controller.Code,
+			Code:        cfg.Controller.Code,
 			Location:    cfg.Controller.Location,
 			SubjectsApp: cfg.Subjects.App,
 			Driver:      cfg.Controller.Driver,

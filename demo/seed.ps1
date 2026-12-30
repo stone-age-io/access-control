@@ -223,7 +223,7 @@ $people = @(
 foreach ($p in $people) {
   $st = if ($p.status) { $p.status } else { 'active' }
   $rid = $ID[$p.role]
-  $d = @{ external_id=$p.ext; name=$p.name; email=$p.email; status=$st; roles=@($rid) }
+  $d = @{ code=$p.ext; external_id=$p.ext; name=$p.name; email=$p.email; status=$st; roles=@($rid) }
   if ($p.badge) {
     $d['badge_login']  = $true
     $d['password']     = $DEMO_BADGE_PW
@@ -260,13 +260,13 @@ Write-Host "`n== Visitors =="
 # revoked. `kind='visitor'` is the one field that must be right — it decides that the QR
 # carries the credential VALUE (so a scanner can read it) rather than an inert identifier.
 $visitors = @(
-  @{ name='Dana Whitfield';  email='dana.whitfield@acme.example';   role='visitor-escort'; state='live'    },
-  @{ name='Ibrahim Osei';    email='ibrahim.osei@vendor.example';   role='contractor';     state='expired' },
-  @{ name='Grace Lindqvist'; email='grace.lindqvist@acme.example';  role='visitor-escort'; state='revoked' }
+  @{ code='dana';    name='Dana Whitfield';  email='dana.whitfield@acme.example';   role='visitor-escort'; state='live'    },
+  @{ code='ibrahim'; name='Ibrahim Osei';    email='ibrahim.osei@vendor.example';   role='contractor';     state='expired' },
+  @{ code='grace';   name='Grace Lindqvist'; email='grace.lindqvist@acme.example';  role='visitor-escort'; state='revoked' }
 )
 foreach ($v in $visitors) {
   $ID['ch:'+$v.email] = New-Cardholder @{
-    external_id=''; name=$v.name; email=$v.email; status='active'; roles=@($ID[$v.role])
+    code=$v.code; name=$v.name; email=$v.email; status='active'; roles=@($ID[$v.role])
     kind='visitor'; badge_login=$true
     # A real visitor normally gets no password — an emailed one-time code is the whole
     # point of not making someone invent one for a one-day pass. The DEMO gives them the
@@ -369,18 +369,18 @@ if ($evtSeeded) {
 } else {
   function Ago([int]$min) { return (Get-Date).ToUniversalTime().AddMinutes(-$min).ToString("yyyy-MM-dd HH:mm:ss.fff'Z'") }
   $events = @(
-    @{ location='hq';  portal='lobby-main';       type='door';      kind='tap'; credential='CARD-001';  user='Alice Example';     allow=$true;  reason='allow_grant';            min=2 },
-    @{ location='east-office';portal='east-lobby';       type='door';      kind='tap'; credential='CARD-1001'; user='Sarah Chen';        allow=$true;  reason='allow_grant';            min=3 },
-    @{ location='east-office';portal='east-lobby';       type='door';      kind='tap'; credential='CARD-1005'; user='Emily Rodriguez';   allow=$true;  reason='allow_posture_unlocked'; min=5 },
-    @{ location='east-office';portal='east-server-room'; type='door';      kind='tap'; credential='CARD-1007'; user='Olivia Martinez';   allow=$false; reason='deny_no_access';         min=6 },
-    @{ location='dc';  portal='dc-main-entrance'; type='door';      kind='tap'; credential='CARD-1006'; user='James Wilson';      allow=$true;  reason='allow_grant';            min=8 },
-    @{ location='dc';  portal='dc-dock-1';        type='door';      kind='tap'; credential='CARD-2001'; user='Night Owl Cleaning';allow=$false; reason='deny_schedule_closed';   min=11 },
-    @{ location='hq';  portal='hq-server-room';   type='door';      kind='tap'; credential='CARD-1004'; user='David Kim';         allow=$false; reason='deny_no_access';         min=20 },
-    @{ location='dc';  portal='dc-turnstile';     type='turnstile'; kind='tap'; credential='CARD-9999'; user='';                  allow=$false; reason='deny_unknown_credential';min=25 },
-    @{ location='hq';  portal='lobby-main';       type='door';      kind='tap'; credential='CARD-1012'; user='Tom Burns';         allow=$false; reason='deny_revoked';           min=30 }
+    @{ location='hq';  portal='lobby-main';       type='door';      kind='tap'; credential='CARD-001';  user='alice'; name='Alice Example';     allow=$true;  reason='allow_grant';            min=2 },
+    @{ location='east-office';portal='east-lobby';       type='door';      kind='tap'; credential='CARD-1001'; user='EMP-1001'; name='Sarah Chen';        allow=$true;  reason='allow_grant';            min=3 },
+    @{ location='east-office';portal='east-lobby';       type='door';      kind='tap'; credential='CARD-1005'; user='EMP-1005'; name='Emily Rodriguez';   allow=$true;  reason='allow_posture_unlocked'; min=5 },
+    @{ location='east-office';portal='east-server-room'; type='door';      kind='tap'; credential='CARD-1007'; user='EMP-1007'; name='Olivia Martinez';   allow=$false; reason='deny_no_access';         min=6 },
+    @{ location='dc';  portal='dc-main-entrance'; type='door';      kind='tap'; credential='CARD-1006'; user='EMP-1006'; name='James Wilson';      allow=$true;  reason='allow_grant';            min=8 },
+    @{ location='dc';  portal='dc-dock-1';        type='door';      kind='tap'; credential='CARD-2001'; user='VND-2001'; name='Night Owl Cleaning';allow=$false; reason='deny_schedule_closed';   min=11 },
+    @{ location='hq';  portal='hq-server-room';   type='door';      kind='tap'; credential='CARD-1004'; user='EMP-1004'; name='David Kim';         allow=$false; reason='deny_no_access';         min=20 },
+    @{ location='dc';  portal='dc-turnstile';     type='turnstile'; kind='tap'; credential='CARD-9999'; user=''; name='';                  allow=$false; reason='deny_unknown_credential';min=25 },
+    @{ location='hq';  portal='lobby-main';       type='door';      kind='tap'; credential='CARD-1012'; user='EMP-1012'; name='Tom Burns';         allow=$false; reason='deny_revoked';           min=30 }
   )
   foreach ($e in $events) {
-    $d = @{ location=$e.location; portal=$e.portal; type=$e.type; kind=$e.kind; credential=$e.credential; user=$e.user; allow=$e.allow; reason=$e.reason; source='osdp'; ts=(Ago $e.min); payload=@{}; acknowledged=$true }
+    $d = @{ location=$e.location; portal=$e.portal; type=$e.type; kind=$e.kind; credential=$e.credential; user_code=$e.user; user_name=$e.name; allow=$e.allow; reason=$e.reason; source='osdp'; ts=(Ago $e.min); payload=@{}; acknowledged=$true }
     $json = $d | ConvertTo-Json -Depth 8 -Compress
     $res = $null; try { $res = $json | pb collections create events --output json 2>$null | ConvertFrom-Json } catch {}
     if ($res -and $res.id) { $script:created++; Write-Host ("  + event tap   {0,-18} {1}" -f $e.portal, $e.reason) }
@@ -389,7 +389,7 @@ if ($evtSeeded) {
   # Unacknowledged alarms (drive the Overview status card + Alarm Console)
   $alarms = @(
     @{ location='dc';  portal='dc-dock-2';     type='door'; payload=@{ type='forced' };                       min=14 },
-    @{ location='dc';  portal='dc-warehouse';  type='area'; payload=@{ type='intrusion'; point='dc-motion-1' };min=18 },
+    @{ location='dc';  portal='dc-warehouse';  type='area'; payload=@{ type='intrusion'; point_code='dc-motion-1' };min=18 },
     @{ location='hq';  portal='lobby-main';    type='door'; payload=@{ type='held' };                          min=42 }
   )
   foreach ($a in $alarms) {

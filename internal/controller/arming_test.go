@@ -18,7 +18,7 @@ func withArea(t *testing.T, areaJSON string) *PolicyStore {
 	t.Helper()
 	s := seeded(t)
 	s.apply("area.zone1", []byte(areaJSON))
-	s.apply("auxin.motion-1", []byte(`{"code":"motion-1","location":"hq","controller":"ctrl-hq-1","area":"zone1","pointType":"intrusion"}`))
+	s.apply("auxin.motion-1", []byte(`{"code":"motion-1","location":"hq","controller_code":"ctrl-hq-1","area_code":"zone1","point_type":"intrusion"}`))
 	return s
 }
 
@@ -41,7 +41,7 @@ func TestResolveArmStateStanding(t *testing.T) {
 // A durable arm_override beats both standing and scheduled.
 func TestResolveArmStateOverrideWins(t *testing.T) {
 	at := ny(t, 2026, 1, 5, 9, 0)
-	s := withArea(t, `{"code":"zone1","location":"hq","arm":"armed","armOverride":"disarmed","autoArm":"armed","autoSchedule":"business-hours"}`)
+	s := withArea(t, `{"code":"zone1","location":"hq","arm":"armed","arm_override":"disarmed","auto_arm":"armed","auto_schedule_code":"business-hours"}`)
 	if armed, src, _ := s.ResolveArmState("zone1", at); armed || src != statuskv.PostureSourceOverride {
 		t.Errorf("override disarmed = (%v,%q), want (false,override)", armed, src)
 	}
@@ -49,7 +49,7 @@ func TestResolveArmStateOverrideWins(t *testing.T) {
 
 // While the auto_schedule window is open, auto_arm applies; outside it, standing.
 func TestResolveArmStateScheduled(t *testing.T) {
-	s := withArea(t, `{"code":"zone1","location":"hq","arm":"disarmed","autoArm":"armed","autoSchedule":"business-hours"}`)
+	s := withArea(t, `{"code":"zone1","location":"hq","arm":"disarmed","auto_arm":"armed","auto_schedule_code":"business-hours"}`)
 
 	// Mon 09:00 NY — window open ⇒ scheduled armed.
 	if armed, src, _ := s.ResolveArmState("zone1", ny(t, 2026, 1, 5, 9, 0)); !armed || src != statuskv.PostureSourceScheduled {
@@ -64,15 +64,15 @@ func TestResolveArmStateScheduled(t *testing.T) {
 // A holiday the location observes closes the auto-arm window (the day falls back
 // to standing).
 func TestResolveArmStateHolidayClosesAutoArm(t *testing.T) {
-	s := withArea(t, `{"code":"zone1","location":"hq","arm":"disarmed","autoArm":"armed","autoSchedule":"business-hours"}`)
-	s.apply("location.hq", []byte(`{"code":"hq","timezone":"America/New_York","holidayCalendars":["us"]}`))
-	s.apply("sched.business-hours", []byte(`{"code":"business-hours","windows":[{"days":[1,2,3,4,5],"start":"08:00","end":"17:00"}],"observeHolidays":true}`))
+	s := withArea(t, `{"code":"zone1","location":"hq","arm":"disarmed","auto_arm":"armed","auto_schedule_code":"business-hours"}`)
+	s.apply("location.hq", []byte(`{"code":"hq","timezone":"America/New_York","holiday_calendar_codes":["us"]}`))
+	s.apply("sched.business-hours", []byte(`{"code":"business-hours","windows":[{"days":[1,2,3,4,5],"start":"08:00","end":"17:00"}],"observe_holidays":true}`))
 	mon := ny(t, 2026, 1, 5, 9, 0)
 
 	if armed, _, _ := s.ResolveArmState("zone1", mon); !armed {
 		t.Fatalf("precondition: expected armed before holiday")
 	}
-	s.apply("holiday.h1", []byte(`{"calendar":"us","date":"2026-01-05","recurring":false}`))
+	s.apply("holiday.h1", []byte(`{"calendar_code":"us","date":"2026-01-05","recurring":false}`))
 	if armed, src, _ := s.ResolveArmState("zone1", mon); armed || src != statuskv.PostureSourceStanding {
 		t.Errorf("on holiday = (%v,%q), want (false,standing) — auto-arm window closed", armed, src)
 	}
@@ -80,7 +80,7 @@ func TestResolveArmStateHolidayClosesAutoArm(t *testing.T) {
 
 // An auto_schedule that isn't loaded yet ⇒ standing value with resolved=false.
 func TestResolveArmStateUnresolved(t *testing.T) {
-	s := withArea(t, `{"code":"zone1","location":"hq","arm":"armed","autoArm":"disarmed","autoSchedule":"ghost-schedule"}`)
+	s := withArea(t, `{"code":"zone1","location":"hq","arm":"armed","auto_arm":"disarmed","auto_schedule_code":"ghost-schedule"}`)
 	if armed, _, resolved := s.ResolveArmState("zone1", ny(t, 2026, 1, 5, 9, 0)); !armed || resolved {
 		t.Errorf("unresolved = (armed=%v,resolved=%v), want (true,false) — keep standing", armed, resolved)
 	}
@@ -97,7 +97,7 @@ func TestResolveArmStateUnknownArea(t *testing.T) {
 func TestAreasForControllerAndPeers(t *testing.T) {
 	s := withArea(t, `{"code":"zone1","location":"hq","arm":"armed"}`)
 	// A second member input on a different controller makes zone1 multi-controller.
-	s.apply("auxin.motion-2", []byte(`{"code":"motion-2","location":"hq","controller":"ctrl-hq-2","area":"zone1","pointType":"intrusion"}`))
+	s.apply("auxin.motion-2", []byte(`{"code":"motion-2","location":"hq","controller_code":"ctrl-hq-2","area_code":"zone1","point_type":"intrusion"}`))
 
 	got := s.AreasForController("ctrl-hq-1")
 	if len(got) != 1 || got[0].Code != "zone1" {
@@ -124,8 +124,8 @@ func TestAreasForControllerPortalMember(t *testing.T) {
 	s := seeded(t)
 	s.apply("area.zone1", []byte(`{"code":"zone1","location":"hq","arm":"armed"}`))
 	// lobby-main (ctrl-hq-1, seeded) joins zone1; a second box's portal too.
-	s.apply("portal.lobby-main", []byte(`{"code":"lobby-main","type":"door","location":"hq","controller":"ctrl-hq-1","area":"zone1"}`))
-	s.apply("portal.dock-door", []byte(`{"code":"dock-door","type":"door","location":"hq","controller":"ctrl-hq-2","area":"zone1"}`))
+	s.apply("portal.lobby-main", []byte(`{"code":"lobby-main","type":"door","location":"hq","controller_code":"ctrl-hq-1","area_code":"zone1"}`))
+	s.apply("portal.dock-door", []byte(`{"code":"dock-door","type":"door","location":"hq","controller_code":"ctrl-hq-2","area_code":"zone1"}`))
 
 	got := s.AreasForController("ctrl-hq-1")
 	if len(got) != 1 || got[0].Code != "zone1" {
@@ -143,7 +143,7 @@ func armedRuntime(t *testing.T, areaJSON, pointType string) (*Runtime, *fakeEmit
 	t.Helper()
 	s := seeded(t)
 	s.apply("area.zone1", []byte(areaJSON))
-	s.apply("auxin.motion-1", []byte(`{"code":"motion-1","location":"hq","controller":"ctrl-hq-1","area":"zone1","pointType":"`+pointType+`"}`))
+	s.apply("auxin.motion-1", []byte(`{"code":"motion-1","location":"hq","controller_code":"ctrl-hq-1","area_code":"zone1","point_type":"`+pointType+`"}`))
 	emit := &fakeEmitter{}
 	rt := NewRuntime("hq", s, drivers.NewMockReader(8), nil, nil, emit,
 		subjects.Default(), logger.NewNopLogger(), nil)
@@ -239,7 +239,7 @@ func TestFirePointRaisesNoIntrusion(t *testing.T) {
 // Intrusion alarms honor the same per-location suppression opt-out as door alarms.
 func TestIntrusionFireSuppressOptOut(t *testing.T) {
 	rt, emit := armedRuntime(t, `{"code":"zone1","location":"hq","arm":"armed"}`, "intrusion")
-	rt.store.apply("location.hq", []byte(`{"code":"hq","timezone":"America/New_York","faiSuppress":false}`))
+	rt.store.apply("location.hq", []byte(`{"code":"hq","timezone":"America/New_York","fai_suppress":false}`))
 	rt.SetFire("hq", true, ny(t, 2026, 1, 5, 2, 0))
 	rt.handleInput(drivers.InputEvent{Kind: drivers.InputAux, Portal: "motion-1", Active: true, At: ny(t, 2026, 1, 5, 2, 0)})
 	if !emit.hasSubject(intrusionSubject) {
@@ -272,7 +272,7 @@ func forcedRuntime(t *testing.T, areaJSON, portalJSON string) (*Runtime, *fakeEm
 	return rt, emit
 }
 
-const memberPortal = `{"code":"lobby-main","type":"door","location":"hq","controller":"ctrl-hq-1","area":"zone1"}`
+const memberPortal = `{"code":"lobby-main","type":"door","location":"hq","controller_code":"ctrl-hq-1","area_code":"zone1"}`
 
 // A forced open on a member portal of an ARMED area escalates to an area intrusion
 // alarm, in addition to the door-level forced event.
@@ -305,7 +305,7 @@ func TestForcedWhileDisarmedNoIntrusion(t *testing.T) {
 // A forced open on a portal with no area never escalates (membership gates it).
 func TestForcedNonMemberPortalNoIntrusion(t *testing.T) {
 	rt, emit := forcedRuntime(t, `{"code":"zone1","location":"hq","arm":"armed"}`,
-		`{"code":"lobby-main","type":"door","location":"hq","controller":"ctrl-hq-1"}`) // no area
+		`{"code":"lobby-main","type":"door","location":"hq","controller_code":"ctrl-hq-1"}`) // no area
 	rt.handleDPS("lobby-main", false, ny(t, 2026, 1, 5, 2, 0))
 
 	if got := countAlarm(emit, AlarmForced); got != 1 {
@@ -364,7 +364,7 @@ func (f *fakeAreaShadow) DeleteArea(code string) {
 // full peer set, and drops the shadow when the area leaves this box.
 func TestAreaManagerReconcileWritesAndPrunes(t *testing.T) {
 	s := withArea(t, `{"code":"zone1","location":"hq","arm":"armed"}`)
-	s.apply("auxin.motion-2", []byte(`{"code":"motion-2","location":"hq","controller":"ctrl-hq-2","area":"zone1","pointType":"intrusion"}`))
+	s.apply("auxin.motion-2", []byte(`{"code":"motion-2","location":"hq","controller_code":"ctrl-hq-2","area_code":"zone1","point_type":"intrusion"}`))
 	fake := newFakeAreaShadow()
 	am := NewAreaManager("ctrl-hq-1", "hq", s, fake, logger.NewNopLogger())
 
@@ -414,7 +414,7 @@ func TestAreaManagerReconcileSkipsUnchangedShadow(t *testing.T) {
 	}
 
 	// A new peer is a change too: the console aggregates over the peer set.
-	s.apply("auxin.motion-2", []byte(`{"code":"motion-2","location":"hq","controller":"ctrl-hq-2","area":"zone1","pointType":"intrusion"}`))
+	s.apply("auxin.motion-2", []byte(`{"code":"motion-2","location":"hq","controller_code":"ctrl-hq-2","area_code":"zone1","point_type":"intrusion"}`))
 	am.reconcile()
 	if fake.writes != 3 {
 		t.Fatalf("after a peer joined: writes = %d, want 3", fake.writes)

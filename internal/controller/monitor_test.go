@@ -195,7 +195,7 @@ func TestNoEntrySilentAfterDeny(t *testing.T) {
 func TestNoEntrySilentWithoutDPS(t *testing.T) {
 	rt, _, _, emit := runtimeFor(t)
 	// Re-bind lobby-main with no dpsInput.
-	rt.store.apply("portal."+lobby, []byte(`{"code":"`+lobby+`","type":"door","location":"hq","posture":"secure","pulseSeconds":5,"controller":"ctrl-hq-1","lockRelay":1}`))
+	rt.store.apply("portal."+lobby, []byte(`{"code":"`+lobby+`","type":"door","location":"hq","posture":"secure","pulse_seconds":5,"controller_code":"ctrl-hq-1","lock_relay":1}`))
 	at := ny(t, 2026, 1, 5, 9, 0)
 	rt.handleTap(drivers.Tap{Portal: lobby, Credential: "CARD-001", At: at})
 
@@ -211,7 +211,7 @@ func TestNoEntrySilentWithoutDPS(t *testing.T) {
 // so the toggle in the UI did nothing.
 func TestDoorFireSuppressOptOut(t *testing.T) {
 	rt, _, _, emit := runtimeFor(t)
-	rt.store.apply("location.hq", []byte(`{"code":"hq","timezone":"America/New_York","faiSuppress":false}`))
+	rt.store.apply("location.hq", []byte(`{"code":"hq","timezone":"America/New_York","fai_suppress":false}`))
 	at := ny(t, 2026, 1, 5, 9, 0)
 	rt.SetFire("hq", true, at)
 	rt.handleDPS(lobby, false, at) // unauthorized open during fire

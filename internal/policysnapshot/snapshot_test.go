@@ -42,8 +42,8 @@ func baseEntries(t *testing.T) map[string][]byte {
 		policykv.PrefixPortal + "door1": mk(t, policykv.Portal{Code: "door1", Type: "door", Location: "hq", Posture: "secure", PulseSeconds: 5}),
 		policykv.PrefixGroup + "g1":     mk(t, policykv.AccessGroup{Code: "g1", Portals: []string{"door1"}, Schedule: "s1"}),
 		policykv.PrefixRole + "r1":      mk(t, policykv.Role{Code: "r1", Groups: []string{"g1"}}),
-		policykv.PrefixUser + "u1":      mk(t, policykv.User{ID: "u1", Status: "active", Roles: []string{"r1"}}),
-		policykv.PrefixCred + "C1":      mk(t, policykv.Credential{Value: "C1", User: "u1", Status: "active"}),
+		policykv.PrefixUser + "u1":      mk(t, policykv.User{Code: "u1", Status: "active", Roles: []string{"r1"}}),
+		policykv.PrefixCred + "C1":      mk(t, policykv.Credential{Value: "C1", UserCode: "u1", Status: "active"}),
 	}
 }
 
@@ -91,7 +91,7 @@ func TestSimulate(t *testing.T) {
 		{
 			name: "revoked credential",
 			mutate: func(e map[string][]byte) {
-				e[policykv.PrefixCred+"C1"] = mk(t, policykv.Credential{Value: "C1", User: "u1", Status: "revoked"})
+				e[policykv.PrefixCred+"C1"] = mk(t, policykv.Credential{Value: "C1", UserCode: "u1", Status: "revoked"})
 			},
 			cred: "C1", portal: "door1",
 			wantReason: policy.ReasonDenyRevoked,
@@ -100,7 +100,7 @@ func TestSimulate(t *testing.T) {
 			name: "expired credential",
 			mutate: func(e map[string][]byte) {
 				e[policykv.PrefixCred+"C1"] = mk(t, policykv.Credential{
-					Value: "C1", User: "u1", Status: "active",
+					Value: "C1", UserCode: "u1", Status: "active",
 					ValidUntil: at.Add(-time.Hour).Format(time.RFC3339),
 				})
 			},
@@ -360,7 +360,7 @@ func TestPortalsFor(t *testing.T) {
 	entries[policykv.PrefixRole+"r2"] = mk(t, policykv.Role{Code: "r2", Groups: []string{"g2"}})
 	// u1 holds both roles, whose groups overlap on door1.
 	entries[policykv.PrefixUser+"u1"] = mk(t, policykv.User{
-		ID: "u1", Status: "active", Roles: []string{"r1", "r2"},
+		Code: "u1", Status: "active", Roles: []string{"r1", "r2"},
 	})
 	// A group referencing a portal that does not exist, plus a dangling role and
 	// group reference — each must contribute nothing rather than panic or appear.
@@ -371,7 +371,7 @@ func TestPortalsFor(t *testing.T) {
 		Code: "r3", Groups: []string{"g3", "missing-group"},
 	})
 	entries[policykv.PrefixUser+"u2"] = mk(t, policykv.User{
-		ID: "u2", Status: "active", Roles: []string{"r3", "missing-role"},
+		Code: "u2", Status: "active", Roles: []string{"r3", "missing-role"},
 	})
 
 	snap := Build(entries)

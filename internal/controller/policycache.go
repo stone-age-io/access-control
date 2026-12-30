@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,7 +33,8 @@ var cacheTouchInterval = 10 * time.Minute
 // PolicyStore.apply reproduces the exact graph a live sync would build, so the
 // cache carries no parsing logic and cannot drift from the wire contract.
 type cacheSnapshot struct {
-	SyncedAt time.Time                  `json:"syncedAt"`
+	Format   int                        `json:"format"` // policykv.Format when it was written
+	SyncedAt time.Time                  `json:"synced_at"`
 	Entries  map[string]json.RawMessage `json:"entries"`
 }
 
@@ -194,7 +196,8 @@ func (c *PolicyCache) load() (snap cacheSnapshot, ok bool, err error) {
 }
 
 // readSnapshot reads and decodes a snapshot file. ok is false (with a nil error)
-// when the file is simply absent — a fresh box has no snapshot yet.
+// when the file is simply absent — a fresh box has no snapshot yet. A file in
+// another policy format is an error: see policykv.Format.
 func readSnapshot(path string) (snap cacheSnapshot, ok bool, err error) {
 	b, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -205,6 +208,9 @@ func readSnapshot(path string) (snap cacheSnapshot, ok bool, err error) {
 	}
 	if err := json.Unmarshal(b, &snap); err != nil {
 		return cacheSnapshot{}, false, err
+	}
+	if snap.Format != policykv.Format {
+		return cacheSnapshot{}, false, fmt.Errorf("written in policy format %d, and this version reads %d: it is replaced at the next policy sync", snap.Format, policykv.Format)
 	}
 	return snap, true, nil
 }
@@ -218,7 +224,7 @@ func (c *PolicyCache) drain() {
 		c.mu.Unlock()
 		return
 	}
-	snap := cacheSnapshot{SyncedAt: c.syncedAt, Entries: make(map[string]json.RawMessage, len(c.entries))}
+	snap := cacheSnapshot{Format: policykv.Format, SyncedAt: c.syncedAt, Entries: make(map[string]json.RawMessage, len(c.entries))}
 	for k, v := range c.entries {
 		snap.Entries[k] = append(json.RawMessage(nil), v...)
 	}
@@ -241,7 +247,7 @@ func (c *PolicyCache) drain() {
 // when those entries are unchanged, so syncedAt is the live sync that last
 // changed them (or the first one after boot).
 func (c *PolicyCache) writeBindings(full cacheSnapshot) {
-	snap := cacheSnapshot{SyncedAt: full.SyncedAt, Entries: make(map[string]json.RawMessage)}
+	snap := cacheSnapshot{Format: policykv.Format, SyncedAt: full.SyncedAt, Entries: make(map[string]json.RawMessage)}
 	for key, val := range full.Entries {
 		if !strings.HasPrefix(key, policykv.PrefixPortal) {
 			continue
@@ -301,14 +307,14 @@ type portalBinding struct {
 	Code          string `json:"code"`
 	Type          string `json:"type"`
 	Location      string `json:"location"`
-	Controller    string `json:"controller,omitempty"`
-	LockRelay     int    `json:"lockRelay,omitempty"`
-	LockType      string `json:"lockType,omitempty"`
-	DpsInput      int    `json:"dpsInput,omitempty"`
-	RexInput      int    `json:"rexInput,omitempty"`
-	DpsContact    string `json:"dpsContact,omitempty"`
-	RexContact    string `json:"rexContact,omitempty"`
-	ReaderAddress int    `json:"readerAddress,omitempty"`
+	Controller    string `json:"controller_code,omitempty"`
+	LockRelay     int    `json:"lock_relay,omitempty"`
+	LockType      string `json:"lock_type,omitempty"`
+	DpsInput      int    `json:"dps_input,omitempty"`
+	RexInput      int    `json:"rex_input,omitempty"`
+	DpsContact    string `json:"dps_contact,omitempty"`
+	RexContact    string `json:"rex_contact,omitempty"`
+	ReaderAddress int    `json:"reader_address,omitempty"`
 }
 
 // reducePortal decodes a portal wire record into its portalBinding.

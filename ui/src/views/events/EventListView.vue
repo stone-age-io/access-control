@@ -92,7 +92,7 @@ async function exportCsv() {
       // Only the columns EXPORT_COLUMNS maps. The whole record would drag
       // `payload` (a 64KB-ceiling JSON field) along for every row, and with no
       // date range set this walks the entire collection.
-      fields: 'ts,created,kind,source,location,portal,type,credential,user,user_name,allow,reason',
+      fields: 'ts,created,kind,source,location,portal,type,credential,user_code,user_name,actor,actor_name,allow,reason',
       batch: 500,
     })
     const mapped: EventRow[] = rows.map((e) => ({

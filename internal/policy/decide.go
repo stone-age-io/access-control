@@ -79,15 +79,15 @@ func Decide(p *Policy, loc *time.Location, posture, cred, portal string, atUTC t
 				continue // schedule not yet synced; can't confirm an open window
 			}
 			if windowOpen(sched, loc, atUTC, p.Holidays[ap.Location]) {
-				return Decision{Allow: true, Reason: ReasonAllowGrant, User: u.ID, Pulse: ap.PulseSeconds}
+				return Decision{Allow: true, Reason: ReasonAllowGrant, UserCode: u.Code, Pulse: ap.PulseSeconds}
 			}
 		}
 	}
 
 	if portalReachable {
-		return Decision{Reason: ReasonDenyScheduleClosed, User: u.ID}
+		return Decision{Reason: ReasonDenyScheduleClosed, UserCode: u.Code}
 	}
-	return Decision{Reason: ReasonDenyNoAccess, User: u.ID}
+	return Decision{Reason: ReasonDenyNoAccess, UserCode: u.Code}
 }
 
 // DecideCommandGrant answers "may a commanded grant (cmd.grant) pulse this portal's
@@ -148,18 +148,18 @@ func subjectFor(p *Policy, cred string, atUTC time.Time) (User, Decision, bool) 
 		return User{}, Decision{Reason: ReasonDenyUnknownCredential}, false
 	}
 	if c.Status != StatusActive {
-		return User{}, Decision{Reason: ReasonDenyRevoked, User: c.User}, false
+		return User{}, Decision{Reason: ReasonDenyRevoked, UserCode: c.UserCode}, false
 	}
 	if !c.ValidFrom.IsZero() && atUTC.Before(c.ValidFrom) {
-		return User{}, Decision{Reason: ReasonDenyNotYetValid, User: c.User}, false
+		return User{}, Decision{Reason: ReasonDenyNotYetValid, UserCode: c.UserCode}, false
 	}
 	if !c.ValidUntil.IsZero() && atUTC.After(c.ValidUntil) {
-		return User{}, Decision{Reason: ReasonDenyExpired, User: c.User}, false
+		return User{}, Decision{Reason: ReasonDenyExpired, UserCode: c.UserCode}, false
 	}
-	u, ok := p.Users[c.User]
+	u, ok := p.Users[c.UserCode]
 	if !ok || u.Status != StatusActive {
 		// Credential references a user we don't have or who is suspended: deny.
-		return User{}, Decision{Reason: ReasonDenyRevoked, User: c.User}, false
+		return User{}, Decision{Reason: ReasonDenyRevoked, UserCode: c.UserCode}, false
 	}
 	return u, Decision{}, true
 }

@@ -283,6 +283,9 @@ export interface Role extends BaseRecord {
 
 /** A person who holds credentials (not a PocketBase login). */
 export interface Cardholder extends BaseRecord {
+  /** Generated or typed on create, and permanent. Every event and policy key names them by it. */
+  code: string
+  /** Another system's number for them, such as an employee number. Unique when set. */
   external_id: string
   name: string
   email: string
@@ -332,8 +335,6 @@ export interface Credential extends BaseRecord {
   value: string
   type: CredentialType | ''
   user: string
-  /** Cardholder display name resolved at projection time; empty on rows whose `user` is not a cardholder id (legacy rows, command actors, unknown credentials). */
-  user_name: string
   status: CredentialStatus | ''
   label: string
   /** ISO datetime; presentations before this deny. Empty = no lower bound. */
@@ -444,9 +445,12 @@ export interface AccessEvent extends BaseRecord {
   type: string
   kind: EventKind | ''
   credential: string
-  user: string
-  /** Cardholder display name resolved at projection time; empty on rows whose `user` is not a cardholder id (legacy rows, command actors, unknown credentials). */
+  user_code: string
+  /** The cardholder's name when the row was stored. Empty when no cardholder had that code. */
   user_name: string
+  /** The operator whose command it was: their record id in `users`. */
+  actor: string
+  actor_name: string
   allow: boolean
   reason: string
   /** Reader transport that produced a tap; empty for non-tap and legacy rows. */

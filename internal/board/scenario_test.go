@@ -174,7 +174,7 @@ func TestKeptPolicy(t *testing.T) {
 	} {
 		p := &player{m: core.NewModel()}
 		if _, err := p.m.Apply("portal.front", []byte(
-			`{"code":"front","type":"door","location":"hq","posture":"unlocked","controller":"BOX1","lockRelay":1}`)); err != nil {
+			`{"code":"front","type":"door","location":"hq","posture":"unlocked","controller_code":"BOX1","lock_relay":1}`)); err != nil {
 			t.Fatal(err)
 		}
 		p.b = New(Config{Code: "BOX1", Location: "hq"}, p.m, c.kept, p)

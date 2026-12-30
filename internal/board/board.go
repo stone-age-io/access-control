@@ -595,7 +595,7 @@ func (b *Board) Tap(portal, credential, source string) {
 	if d.Allow {
 		b.sh.Pulse(b.portals[portal].LockRelay, d.Pulse)
 	}
-	b.tapEvent(portal, d.User, source, d)
+	b.tapEvent(portal, "", d.UserCode, source, d)
 }
 
 // Subscriptions are the subjects whose messages go to Message.
@@ -646,12 +646,13 @@ func (b *Board) Message(subject string, data []byte) {
 
 // command is the body of every command; each uses some of it.
 type command struct {
-	Posture string `json:"posture"`
-	Action  string `json:"action"`
-	Seconds int    `json:"seconds"`
-	Actor   string `json:"actor"`
-	Reason  string `json:"reason"`
-	Source  string `json:"source"`
+	Posture  string `json:"posture"`
+	Action   string `json:"action"`
+	Seconds  int    `json:"seconds"`
+	Actor    string `json:"actor"`     // an operator, by record id
+	UserCode string `json:"user_code"` // a cardholder, from their badge page
+	Reason   string `json:"reason"`
+	Source   string `json:"source"`
 }
 
 // accept is the gate for a command that drives a portal (core.CommandRefusal).
@@ -699,7 +700,7 @@ func (b *Board) grant(portal string, cmd command) {
 		b.sh.Pulse(b.portals[portal].LockRelay, pulse)
 		b.p.Granted(portal, b.unix)
 	}
-	b.tapEvent(portal, cmd.Actor, source, d)
+	b.tapEvent(portal, cmd.Actor, cmd.UserCode, source, d)
 }
 
 func (b *Board) output(code string, cmd command) {
@@ -724,15 +725,15 @@ type fireEvent struct {
 }
 
 type alarmEvent struct {
-	Point string `json:"point,omitempty"`
+	Point string `json:"point_code,omitempty"`
 	TS    string `json:"ts"`
 	Type  string `json:"type"`
 }
 
-func (b *Board) tapEvent(portal, user, source string, d policy.Decision) {
+func (b *Board) tapEvent(portal, actor, userCode, source string, d policy.Decision) {
 	if loc, ptype, ok := b.address(portal); ok {
 		b.publish(b.subj.EventTap(loc, ptype, portal),
-			core.TapEvent{User: user, Allow: d.Allow, Reason: d.Reason, TS: b.ts(), Source: source})
+			core.TapEvent{UserCode: userCode, Actor: actor, Allow: d.Allow, Reason: d.Reason, TS: b.ts(), Source: source})
 	}
 }
 
@@ -752,7 +753,7 @@ func (b *Board) intrusion(area, point string) {
 	if b.aux.Suppressed(b.m, loc, core.AlarmIntrusion) {
 		return
 	}
-	b.remember(point, core.AlarmIntrusion)
+	b.remember(area, core.AlarmIntrusion)
 	b.publish(b.subj.EventAlarm(loc, subjects.AreaType, area),
 		alarmEvent{Type: core.AlarmIntrusion, Point: point, TS: b.ts()})
 }

@@ -389,6 +389,9 @@ onMounted(load)
             <span v-else class="opacity-40">—</span>
           </DataField>
         </template>
+        <DataField label="Code">
+          <code class="text-xs">{{ record.code }}</code>
+        </DataField>
         <DataField label="External ID">
           <code v-if="record.external_id" class="text-xs">{{ record.external_id }}</code>
           <span v-else class="opacity-40">—</span>

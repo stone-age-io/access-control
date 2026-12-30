@@ -18,13 +18,13 @@ var statusTemplate = template.Must(template.New("status").Funcs(template.FuncMap
 		}
 		return s
 	},
-	// label prettifies a policy-count key for display. Only the camelCase aux
-	// keys need help; everything else is already a plain word.
+	// label prettifies a policy-count key for display. Only the aux keys
+	// need help; everything else is already a plain word.
 	"label": func(k string) string {
 		switch k {
-		case "auxInputs":
+		case "aux_inputs":
 			return "aux inputs"
-		case "auxOutputs":
+		case "aux_outputs":
 			return "aux outputs"
 		default:
 			return k
@@ -37,7 +37,7 @@ const statusHTML = `<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>access-controller · {{.Identity.Controller}}</title>
+<title>access-controller · {{.Identity.Code}}</title>
 <style>
   /* Self-contained + light/dark adaptive. The palette mirrors the accessd UI's
      theme (base-100/200/300, soft-badge tints) so a field screenshot reads as the
@@ -120,7 +120,7 @@ const statusHTML = `<!doctype html>
 
 <div id="doc">
 <header class="band">
-  <h1>{{or .Identity.Controller "(no controller code)"}}</h1>
+  <h1>{{or .Identity.Code "(no controller code)"}}</h1>
   <p class="sub">location <code>{{or .Identity.Location "—"}}</code> · reader <code>{{.Identity.Reader}}</code> · driver <code>{{.Identity.Driver}}</code>{{if .Identity.Model}} · model <code>{{.Identity.Model}}</code>{{end}}</p>
   <div class="strip">
     {{if eq .Policy.State "synced"}}<span class="badge good">policy synced</span>{{else if eq .Policy.State "cached"}}<span class="badge warn">OFFLINE · cached config</span>{{else}}<span class="badge bad">DEFAULT-DENY · policy not loaded</span>{{end}}
@@ -131,7 +131,7 @@ const statusHTML = `<!doctype html>
 <h2>Identity &amp; connectivity</h2>
 <div class="band">
 <dl class="kv">
-  <dt>controller</dt><dd class="mono">{{or .Identity.Controller "(unset)"}}</dd>
+  <dt>controller</dt><dd class="mono">{{or .Identity.Code "(unset)"}}</dd>
   <dt>location</dt><dd class="mono">{{or .Identity.Location "—"}}</dd>
   <dt>subjects.app</dt><dd class="mono">{{.Identity.SubjectsApp}}</dd>
   <dt>reader / driver</dt><dd class="mono">{{.Identity.Reader}} / {{.Identity.Driver}}{{if .Identity.Model}} ({{.Identity.Model}}){{end}}</dd>
@@ -155,7 +155,7 @@ const statusHTML = `<!doctype html>
 
 <h2>Bound portals</h2>
 {{if not .Portals}}
-  <p class="banner">No portals bound to this controller. Check that <code>controller.code</code> ({{or .Identity.Controller "unset"}}) matches a controllers record and that portals are assigned to it in accessd.</p>
+  <p class="banner">No portals bound to this controller. Check that <code>controller.code</code> ({{or .Identity.Code "unset"}}) matches a controllers record and that portals are assigned to it in accessd.</p>
 {{else}}
 <div class="scroll">
 <table>
@@ -216,7 +216,7 @@ const statusHTML = `<!doctype html>
       <td class="mono">{{.At.Format "15:04:05"}}</td>
       <td class="mono">{{.Portal}}</td>
       <td class="mono">{{.Cred}}</td>
-      <td class="mono">{{or .User "—"}}</td>
+      <td class="mono">{{or .UserCode "—"}}</td>
       <td>{{if .Allow}}<span class="badge good">ALLOW</span>{{else}}<span class="badge bad">DENY</span>{{end}}</td>
       <td class="mono">{{.Reason}}</td>
     </tr>
@@ -229,7 +229,7 @@ const statusHTML = `<!doctype html>
 <h2>Recent alarms</h2>
 <div class="scroll"><table>
   <thead><tr><th>time (UTC)</th><th>portal</th><th>kind</th></tr></thead>
-  <tbody>{{range .Alarms}}<tr><td class="mono">{{.At.Format "15:04:05"}}</td><td class="mono">{{.Portal}}</td><td>{{.Kind}}</td></tr>{{end}}</tbody>
+  <tbody>{{range .Alarms}}<tr><td class="mono">{{.At.Format "15:04:05"}}</td><td class="mono">{{.Thing}}</td><td>{{.Kind}}</td></tr>{{end}}</tbody>
 </table></div>
 {{end}}
 

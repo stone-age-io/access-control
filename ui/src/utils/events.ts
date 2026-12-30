@@ -56,21 +56,16 @@ export function reasonExplanation(code: string): string {
 }
 
 /**
- * Who an event was about, for display.
+ * Who an event was about, for display: the cardholder, or else the operator whose
+ * command it was.
  *
- * `user` holds the cardholder's PocketBase record id — the policy wire carries
- * no name (policykv.User is {id, status, roles}), so an id is all the edge can
- * emit. `user_name` is the name the audit consumer resolved when it projected
- * the row, which is the name that was current at the time rather than now.
- *
- * The fallback is not defensive padding; several real shapes have no resolvable
- * holder and must still read sensibly: a deny_unknown_credential tap (nobody),
- * an operator command (the actor is not a cardholder), and every row projected
- * before migration 1750000049. Showing the raw `user` beats showing a blank
- * where a name should be.
+ * The event itself names them by code and by record id. The names are the ones the
+ * audit consumer found when it stored the row, so they are the names of that time.
+ * An event with no name still shows what it has: the person may have been deleted
+ * before it was stored.
  */
 export function eventUser(e: AccessEvent): string {
-  return e.user_name || e.user || ''
+  return e.user_name || e.user_code || e.actor_name || e.actor || ''
 }
 
 /** The specific alarm sub-type (intrusion/forced/held/tamper) from the payload, else the kind. */
@@ -140,7 +135,7 @@ export function alarmTone(e: AccessEvent): 'error' | 'warning' | 'neutral' {
  * to the location.
  */
 export function eventThing(e: AccessEvent): string {
-  const point = e.payload?.point as string | undefined
+  const point = e.payload?.point_code as string | undefined
   if (point) return e.portal ? `${e.portal} · ${point}` : point
   return e.portal || e.location || '—'
 }

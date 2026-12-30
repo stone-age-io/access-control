@@ -7,6 +7,7 @@ import (
 
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
 	"ganigeorgiev.com/pocketbase/pocketbase/tests"
+	"github.com/stone-age-io/access-control/internal/people"
 )
 
 // # What these tests used to cover, and why they changed shape
@@ -43,6 +44,7 @@ func seedGuardApp(t testing.TB) (*tests.TestApp, string) {
 	if err != nil {
 		t.Fatalf("NewTestApp: %v", err)
 	}
+	people.Register(app)
 	RegisterGuards(app)
 
 	col, err := app.FindCollectionByNameOrId("cardholders")
@@ -299,6 +301,7 @@ func TestOTPWouldEraseAKnownPassword(t *testing.T) {
 		t.Fatalf("NewTestApp: %v", err)
 	}
 	defer app.Cleanup()
+	people.Register(app)
 
 	col, err := app.FindCollectionByNameOrId(BadgeCollection)
 	if err != nil {

@@ -85,8 +85,8 @@ func (m *Model) tapGraph(cred string) (map[string]policy.Credential, map[string]
 		return creds, users
 	}
 	creds[cred] = c
-	if u, ok := m.user(c.User); ok {
-		users[u.ID] = u
+	if u, ok := m.user(c.UserCode); ok {
+		users[u.Code] = u
 	}
 	return creds, users
 }
@@ -103,16 +103,16 @@ func (m *Model) credential(value string) (policy.Credential, bool) {
 	return toCredential(w)
 }
 
-func (m *Model) user(id string) (policy.User, bool) {
-	rec, ok := m.records.Get(policykv.PrefixUser + id)
+func (m *Model) user(code string) (policy.User, bool) {
+	rec, ok := m.records.Get(policykv.PrefixUser + code)
 	if !ok {
 		return policy.User{}, false
 	}
 	var w policykv.User
-	if json.Unmarshal(rec, &w) != nil || w.ID != id {
+	if json.Unmarshal(rec, &w) != nil || w.Code != code {
 		return policy.User{}, false
 	}
-	return policy.User{ID: w.ID, Status: w.Status, Roles: w.Roles}, true
+	return policy.User{Code: w.Code, Status: w.Status, Roles: w.Roles}, true
 }
 
 // toCredential converts a wire credential. It fails when a validity bound does
@@ -124,7 +124,7 @@ func toCredential(w policykv.Credential) (policy.Credential, bool) {
 		return policy.Credential{}, false
 	}
 	return policy.Credential{
-		Value: w.Value, User: w.User, Status: w.Status,
+		Value: w.Value, UserCode: w.UserCode, Status: w.Status,
 		ValidFrom: from, ValidUntil: until,
 	}, true
 }

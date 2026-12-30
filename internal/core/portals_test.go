@@ -11,19 +11,19 @@ import (
 // 5 s pulse. rexUnlock binds it with rex_unlock.
 func site(t *testing.T, rexUnlock bool) *Model {
 	t.Helper()
-	portal := `{"code":"front","type":"door","location":"hq","posture":"secure","pulseSeconds":5,"controller":"c","dpsInput":1}`
+	portal := `{"code":"front","type":"door","location":"hq","posture":"secure","pulse_seconds":5,"controller_code":"c","dps_input":1}`
 	if rexUnlock {
-		portal = `{"code":"front","type":"door","location":"hq","posture":"secure","pulseSeconds":5,"controller":"c","dpsInput":1,"rexUnlock":true}`
+		portal = `{"code":"front","type":"door","location":"hq","posture":"secure","pulse_seconds":5,"controller_code":"c","dps_input":1,"rex_unlock":true}`
 	}
 	m := NewModel()
 	for _, r := range [][2]string{
 		{"location.hq", `{"code":"hq","timezone":"UTC"}`},
 		{"sched.always", `{"code":"always","windows":[{"days":[0,1,2,3,4,5,6],"start":"00:00","end":"24:00"}]}`},
 		{"portal.front", portal},
-		{"group.all", `{"code":"all","portals":["front"],"schedule":"always"}`},
-		{"role.staff", `{"code":"staff","groups":["all"]}`},
-		{"user.u1", `{"id":"u1","status":"active","roles":["staff"]}`},
-		{"cred.c1", `{"value":"c1","user":"u1","status":"active"}`},
+		{"group.all", `{"code":"all","portal_codes":["front"],"schedule_code":"always"}`},
+		{"role.staff", `{"code":"staff","group_codes":["all"]}`},
+		{"user.u1", `{"code":"u1","status":"active","role_codes":["staff"]}`},
+		{"cred.c1", `{"value":"c1","user_code":"u1","status":"active"}`},
 	} {
 		if ok, err := m.Apply(r[0], []byte(r[1])); !ok || err != nil {
 			t.Fatalf("Apply(%s) = %v, %v", r[0], ok, err)

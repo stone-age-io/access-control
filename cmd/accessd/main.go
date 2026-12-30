@@ -46,6 +46,7 @@ import (
 	"github.com/stone-age-io/access-control/internal/modelsapi"
 	"github.com/stone-age-io/access-control/internal/natsx"
 	"github.com/stone-age-io/access-control/internal/notify"
+	"github.com/stone-age-io/access-control/internal/people"
 	"github.com/stone-age-io/access-control/internal/repage"
 	"github.com/stone-age-io/access-control/internal/simulateapi"
 	"github.com/stone-age-io/access-control/internal/status"
@@ -129,6 +130,9 @@ func main() {
 	// in OnServe because they guard the COLLECTION API, which is served whether or
 	// not the badge routes (and the NATS resources they need) ever came up.
 	badgeapi.RegisterGuards(pb)
+
+	// A person's code: generated, permanent, and never the value of their card.
+	people.Register(pb)
 
 	// Events-projection retention: a daily prune of the rebuildable events read
 	// model (JetStream stays the system of record). Pure PocketBase cron, like the
@@ -587,7 +591,7 @@ func wantsNotifyType(selected []string, notifyType string) bool {
 // holder and a group window for this portal. A second, partial check here against
 // PocketBase would be an implementation to drift from that one.
 func newDisarmFunc(app core.App, log *logger.Logger) disarm.DisarmFunc {
-	return func(portalCode, user string) (bool, error) {
+	return func(portalCode, userCode string) (bool, error) {
 		portal, err := app.FindFirstRecordByFilter("portals", "code = {:code}", dbx.Params{"code": portalCode})
 		if err != nil {
 			return false, nil // unknown portal: nothing to disarm
@@ -610,8 +614,8 @@ func newDisarmFunc(app core.App, log *logger.Logger) disarm.DisarmFunc {
 		if err := app.Save(area); err != nil {
 			return false, err // a real write failure: redeliver
 		}
-		writeDisarmAudit(app, area, portalCode, user, log)
-		log.Info("area disarmed on entry grant", "area", area.GetString("code"), "portal", portalCode, "user", user)
+		writeDisarmAudit(app, area, portalCode, userCode, log)
+		log.Info("area disarmed on entry grant", "area", area.GetString("code"), "portal", portalCode, "userCode", userCode)
 		return true, nil
 	}
 }
@@ -637,7 +641,7 @@ func shouldDisarm(area *core.Record) bool {
 // operator. The grant event carries no credential value (ADR 0010 rule 7 in
 // platform-docs), so neither does the row. Fail-safe: the disarm has already
 // committed, so a write failure is logged, never propagated.
-func writeDisarmAudit(app core.App, area *core.Record, portal, user string, log *logger.Logger) {
+func writeDisarmAudit(app core.App, area *core.Record, portalCode, userCode string, log *logger.Logger) {
 	col, err := app.FindCollectionByNameOrId("audit_logs")
 	if err != nil {
 		log.Error("disarm audit sink unavailable", "error", err)
@@ -650,7 +654,7 @@ func writeDisarmAudit(app core.App, area *core.Record, portal, user string, log 
 	rec.Set("actor_email", "entry-disarm") // a system actor, not an operator
 	rec.Set("request_url", "/disarm/grant")
 	rec.Set("timestamp", types.NowDateTime())
-	rec.Set("after", map[string]any{"arm_override": "disarmed", "by_user": user, "at_portal": portal})
+	rec.Set("after", map[string]any{"arm_override": "disarmed", "user_code": userCode, "portal_code": portalCode})
 	if err := app.Save(rec); err != nil {
 		log.Error("failed to write disarm audit row", "area", area.GetString("code"), "error", err)
 	}

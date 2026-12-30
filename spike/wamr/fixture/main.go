@@ -95,9 +95,9 @@ func main() {
 		if i%100 == 7 {
 			status = "suspended"
 		}
-		put("user."+id, policykv.User{ID: id, Status: status, Roles: []string{role}})
+		put("user."+id, policykv.User{Code: id, Status: status, Roles: []string{role}})
 
-		c := policykv.Credential{Value: fmt.Sprintf("c%05d", i), User: id, Status: "active"}
+		c := policykv.Credential{Value: fmt.Sprintf("c%05d", i), UserCode: id, Status: "active"}
 		switch {
 		case i%50 == 3:
 			c.Status = "revoked"

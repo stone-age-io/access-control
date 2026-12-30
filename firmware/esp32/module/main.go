@@ -42,6 +42,7 @@ import (
 	"github.com/stone-age-io/access-control/internal/board"
 	"github.com/stone-age-io/access-control/internal/core"
 	"github.com/stone-age-io/access-control/internal/logstore"
+	"github.com/stone-age-io/access-control/internal/policykv"
 	"github.com/stone-age-io/access-control/internal/report"
 	"github.com/stone-age-io/access-control/internal/subjects"
 	"github.com/stone-age-io/access-control/spike/wamr/events"
@@ -63,6 +64,9 @@ var (
 // syncedKey is the module's own record in the log: when a whole policy was last
 // received, in unix seconds, then a space and the host's note.
 const syncedKey = "_synced"
+
+// formatKey is the log's record of which policykv.Format its records are in.
+const formatKey = "_format"
 
 func main() {}
 
@@ -149,14 +153,37 @@ func (r *logRecords) Delete(key string) error {
 
 // open reads the log, cutting off any torn tail, builds its index, and replays
 // the policy graph into memory. Call it once, before anything else. It returns
-// how many keys the log holds, or -1 when the log cannot be read.
+// how many keys the log holds, or -1 when the log cannot be read. A log in
+// another policy format is emptied: NATS has the policy.
 //
 //go:wasmexport open
 func open() int32 {
+	format := []byte(strconv.Itoa(policykv.Format))
+	n := replay()
+	if n < 0 {
+		return -1
+	}
+	if v, _, _ := log.Get(formatKey); bytes.Equal(v, format) {
+		return n
+	}
+	if n > 0 {
+		log, model, site = nil, nil, nil // room for the second index
+		if logFile.Truncate(0) != nil || replay() < 0 {
+			return -1
+		}
+	}
+	if _, err := log.Put(formatKey, format); err != nil {
+		return -1
+	}
+	return int32(log.Len())
+}
+
+// replay opens the log and builds what is kept in memory from it.
+func replay() int32 {
 	m := core.NewModelWith(records)
 	l, _, err := logstore.Open(logFile, maxKeys, func(key string, value []byte, deleted bool) {
 		switch {
-		case key == syncedKey:
+		case key == syncedKey, key == formatKey:
 		case !core.InMemory(key): // read from the log when a tap needs it
 		case deleted:
 			m.Remove(key)

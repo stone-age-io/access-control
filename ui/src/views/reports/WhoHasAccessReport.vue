@@ -79,7 +79,7 @@ async function load() {
             if (!portal) continue
             out.push({
               chId: ch.id,
-              chName: ch.name || ch.external_id || ch.id,
+              chName: ch.name || ch.code,
               chStatus: ch.status || '',
               credCount: activeCreds.get(ch.id) || 0,
               portalId,

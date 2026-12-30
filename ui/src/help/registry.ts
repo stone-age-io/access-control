@@ -227,7 +227,7 @@ const TOPICS: Record<string, HelpTopic> = {
     icon: '📥',
     sections: [
       { body: 'Create or update cardholders and credentials from a CSV. Nothing is written until you have seen the preview. Download the example file to get the exact column names; other columns are ignored.' },
-      { heading: 'Who a row matches', body: 'The employee number (external_id, or code) first, then the email. Somebody added by hand with only an email gets their number filled in when you choose Update existing. If the email belongs to a person with a different number, the row is an error.' },
+      { heading: 'Who a row matches', body: 'The first of code, external_id (the employee number) and email that is filled in. A code never changes, and a new person with no code gets a generated one. Somebody added by hand with only an email gets their number filled in when you choose Update existing. If two of them belong to different people, the row is an error.' },
       { heading: 'What it refuses', body: 'It never moves a card from one person to another: the row names who has it, and you move it on the credential’s page if that is right. It never turns a visitor into staff: delete the visitor first. An error stops only the part of the row it is on.' },
       { heading: 'People not in the file', body: 'The preview lists active people who have an employee number and are not in the file. If it is your full staff list, those may be leavers. The import never suspends anyone it does not see.' },
     ],

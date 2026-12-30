@@ -23,11 +23,11 @@ import (
 var cacheRecords = []struct{ key, val string }{
 	{"location.hq", `{"code":"hq","timezone":"America/New_York"}`},
 	{"sched.business-hours", `{"code":"business-hours","windows":[{"days":[1,2,3,4,5],"start":"08:00","end":"17:00"}]}`},
-	{"portal.lobby-main", `{"code":"lobby-main","type":"door","location":"hq","posture":"secure","pulseSeconds":5,"controller":"ctrl-hq-1","lockRelay":1}`},
-	{"group.lobby-group", `{"code":"lobby-group","portals":["lobby-main"],"schedule":"business-hours"}`},
-	{"role.staff", `{"code":"staff","groups":["lobby-group"]}`},
-	{"user.alice", `{"id":"alice","status":"active","roles":["staff"]}`},
-	{"cred.CARD-001", `{"value":"CARD-001","user":"alice","status":"active"}`},
+	{"portal.lobby-main", `{"code":"lobby-main","type":"door","location":"hq","posture":"secure","pulse_seconds":5,"controller_code":"ctrl-hq-1","lock_relay":1}`},
+	{"group.lobby-group", `{"code":"lobby-group","portal_codes":["lobby-main"],"schedule_code":"business-hours"}`},
+	{"role.staff", `{"code":"staff","group_codes":["lobby-group"]}`},
+	{"user.alice", `{"code":"alice","status":"active","role_codes":["staff"]}`},
+	{"cred.CARD-001", `{"value":"CARD-001","user_code":"alice","status":"active"}`},
 }
 
 // writeCacheFile builds a snapshot on disk via a PolicyCache (put + mark-synced +
@@ -121,7 +121,7 @@ func TestLoadCacheFreshPopulates(t *testing.T) {
 	}
 	// A tap decides entirely from cached policy — Mon 2026-01-05 09:00 NY, in hours.
 	d := s.Decide(policy.PostureSecure, "CARD-001", "lobby-main", ny(t, 2026, 1, 5, 9, 0))
-	if !d.Allow || d.User != "alice" {
+	if !d.Allow || d.UserCode != "alice" {
 		t.Errorf("decision from cached policy = %+v, want allow alice", d)
 	}
 }

@@ -87,7 +87,7 @@ func (b *bridge) grant(e *core.RequestEvent) error {
 	subject := b.subj.Grant(loc, ptype, code)
 	if err := b.publish(subject, map[string]any{
 		"seconds": body.Seconds,
-		"actor":   actor(e),
+		"actor":   e.Auth.Id,
 		"reason":  body.Reason,
 	}); err != nil {
 		return e.InternalServerError("failed to publish command", err)
@@ -117,7 +117,7 @@ func (b *bridge) posture(e *core.RequestEvent) error {
 	subject := b.subj.Posture(loc, ptype, code)
 	if err := b.publish(subject, map[string]any{
 		"posture": body.Posture,
-		"actor":   actor(e),
+		"actor":   e.Auth.Id,
 		"reason":  body.Reason,
 	}); err != nil {
 		return e.InternalServerError("failed to publish command", err)
@@ -149,7 +149,7 @@ func (b *bridge) output(e *core.RequestEvent) error {
 	if err := b.publish(subject, map[string]any{
 		"action":  body.Action,
 		"seconds": body.Seconds,
-		"actor":   actor(e),
+		"actor":   e.Auth.Id,
 		"reason":  body.Reason,
 	}); err != nil {
 		return e.InternalServerError("failed to publish command", err)
@@ -296,8 +296,9 @@ func (b *bridge) publish(subject string, payload map[string]any) error {
 	return b.nc.NC.Publish(subject, data)
 }
 
-// actor returns the authenticated user's email (the route requires auth, so
-// e.Auth is set).
+// actor returns the authenticated user's email, for the log and the console's own
+// records. A command names them by record id instead (ADR 0013 rule 6 in
+// platform-docs). Every route requires auth, so e.Auth is set.
 func actor(e *core.RequestEvent) string {
 	if e.Auth != nil {
 		return e.Auth.Email()

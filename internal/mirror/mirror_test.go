@@ -7,6 +7,7 @@ import (
 
 	"ganigeorgiev.com/pocketbase/pocketbase/core"
 	"ganigeorgiev.com/pocketbase/pocketbase/tests"
+	"github.com/stone-age-io/access-control/internal/people"
 	"github.com/stone-age-io/access-control/internal/policykv"
 
 	// Side-effect import registers the schema + fixture migrations.
@@ -20,6 +21,7 @@ func newApp(t *testing.T) *tests.TestApp {
 		t.Fatalf("NewTestApp: %v", err)
 	}
 	t.Cleanup(app.Cleanup)
+	people.Register(app)
 	return app
 }
 
@@ -50,8 +52,8 @@ func TestKeyAndValue_Credential(t *testing.T) {
 	if err := json.Unmarshal(val, &got); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if got.Value != "CARD-001" || got.Status != "active" || got.User != alice.Id {
-		t.Errorf("credential = %+v, want value=CARD-001 status=active user=%s", got, alice.Id)
+	if got.Value != "CARD-001" || got.Status != "active" || got.UserCode != alice.GetString("code") {
+		t.Errorf("credential = %+v, want value=CARD-001 status=active user=%s", got, alice.GetString("code"))
 	}
 }
 
@@ -92,7 +94,7 @@ func TestCardholderWireCarriesNoAuthFields(t *testing.T) {
 		}
 	}
 	// And the three that SHOULD be there, so this cannot pass by marshaling nothing.
-	for _, want := range []string{"id", "status", "roles"} {
+	for _, want := range []string{"code", "status", "role_codes"} {
 		if _, ok := raw[want]; !ok {
 			t.Errorf("cardholder KV payload is missing %q", want)
 		}
@@ -510,7 +512,7 @@ func TestRecordKey_Cardholder(t *testing.T) {
 	if err != nil {
 		t.Fatalf("recordKey: %v", err)
 	}
-	if want := "user." + alice.Id; key != want {
+	if want := "user." + alice.GetString("code"); key != want {
 		t.Errorf("key = %q, want %q", key, want)
 	}
 }

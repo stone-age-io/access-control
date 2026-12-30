@@ -58,28 +58,28 @@ func targetGraph() *Policy {
 			"dangling": {Code: "dangling", Groups: []string{"no-such-group"}},
 		},
 		Users: map[string]User{
-			"u-both":      {ID: "u-both", Status: StatusActive, Roles: []string{"both"}},
-			"u-armonly":   {ID: "u-armonly", Status: StatusActive, Roles: []string{"armonly"}},
-			"u-norights":  {ID: "u-norights", Status: StatusActive, Roles: []string{"norights"}},
-			"u-gate":      {ID: "u-gate", Status: StatusActive, Roles: []string{"gate"}},
-			"u-nightly":   {ID: "u-nightly", Status: StatusActive, Roles: []string{"nightly"}},
-			"u-doors":     {ID: "u-doors", Status: StatusActive, Roles: []string{"doorsonly"}},
-			"u-dangling":  {ID: "u-dangling", Status: StatusActive, Roles: []string{"dangling"}},
-			"u-suspended": {ID: "u-suspended", Status: StatusSuspended, Roles: []string{"both"}},
+			"u-both":      {Code: "u-both", Status: StatusActive, Roles: []string{"both"}},
+			"u-armonly":   {Code: "u-armonly", Status: StatusActive, Roles: []string{"armonly"}},
+			"u-norights":  {Code: "u-norights", Status: StatusActive, Roles: []string{"norights"}},
+			"u-gate":      {Code: "u-gate", Status: StatusActive, Roles: []string{"gate"}},
+			"u-nightly":   {Code: "u-nightly", Status: StatusActive, Roles: []string{"nightly"}},
+			"u-doors":     {Code: "u-doors", Status: StatusActive, Roles: []string{"doorsonly"}},
+			"u-dangling":  {Code: "u-dangling", Status: StatusActive, Roles: []string{"dangling"}},
+			"u-suspended": {Code: "u-suspended", Status: StatusSuspended, Roles: []string{"both"}},
 		},
 		Creds: map[string]Credential{
-			"C-BOTH":      {Value: "C-BOTH", User: "u-both", Status: StatusActive},
-			"C-ARMONLY":   {Value: "C-ARMONLY", User: "u-armonly", Status: StatusActive},
-			"C-NORIGHTS":  {Value: "C-NORIGHTS", User: "u-norights", Status: StatusActive},
-			"C-GATE":      {Value: "C-GATE", User: "u-gate", Status: StatusActive},
-			"C-NIGHTLY":   {Value: "C-NIGHTLY", User: "u-nightly", Status: StatusActive},
-			"C-DOORS":     {Value: "C-DOORS", User: "u-doors", Status: StatusActive},
-			"C-DANGLING":  {Value: "C-DANGLING", User: "u-dangling", Status: StatusActive},
-			"C-SUSPENDED": {Value: "C-SUSPENDED", User: "u-suspended", Status: StatusActive},
-			"C-REVOKED":   {Value: "C-REVOKED", User: "u-both", Status: StatusRevoked},
-			"C-ORPHAN":    {Value: "C-ORPHAN", User: "u-nobody", Status: StatusActive},
+			"C-BOTH":      {Value: "C-BOTH", UserCode: "u-both", Status: StatusActive},
+			"C-ARMONLY":   {Value: "C-ARMONLY", UserCode: "u-armonly", Status: StatusActive},
+			"C-NORIGHTS":  {Value: "C-NORIGHTS", UserCode: "u-norights", Status: StatusActive},
+			"C-GATE":      {Value: "C-GATE", UserCode: "u-gate", Status: StatusActive},
+			"C-NIGHTLY":   {Value: "C-NIGHTLY", UserCode: "u-nightly", Status: StatusActive},
+			"C-DOORS":     {Value: "C-DOORS", UserCode: "u-doors", Status: StatusActive},
+			"C-DANGLING":  {Value: "C-DANGLING", UserCode: "u-dangling", Status: StatusActive},
+			"C-SUSPENDED": {Value: "C-SUSPENDED", UserCode: "u-suspended", Status: StatusActive},
+			"C-REVOKED":   {Value: "C-REVOKED", UserCode: "u-both", Status: StatusRevoked},
+			"C-ORPHAN":    {Value: "C-ORPHAN", UserCode: "u-nobody", Status: StatusActive},
 			"C-EXPIRED": {
-				Value: "C-EXPIRED", User: "u-both", Status: StatusActive,
+				Value: "C-EXPIRED", UserCode: "u-both", Status: StatusActive,
 				ValidUntil: time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC),
 			},
 		},
@@ -168,8 +168,8 @@ func TestDecideAreaNeverPulses(t *testing.T) {
 func TestDecideAreaUnionsRightsAcrossGroups(t *testing.T) {
 	loc := mustNY(t)
 	p := targetGraph()
-	p.Users["u-split"] = User{ID: "u-split", Status: StatusActive, Roles: []string{"split"}}
-	p.Creds["C-SPLIT"] = Credential{Value: "C-SPLIT", User: "u-split", Status: StatusActive}
+	p.Users["u-split"] = User{Code: "u-split", Status: StatusActive, Roles: []string{"split"}}
+	p.Creds["C-SPLIT"] = Credential{Value: "C-SPLIT", UserCode: "u-split", Status: StatusActive}
 
 	// warehouse-arm-only (biz hours, arm) + night-both (Fri nights, arm+disarm).
 	monMidday := local(loc, 2026, 1, 5, 12, 0)

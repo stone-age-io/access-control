@@ -330,7 +330,7 @@ func boot(rt wazero.Runtime, code wazero.CompiledModule, name string) *module {
 		log.Fatal("open: the log cannot be read")
 	}
 	fmt.Printf("%s boot: opened a %d KB log in %v: %d keys, cut %d bytes of torn tail\n",
-		name, before/1024, time.Since(start).Round(time.Millisecond), keys, before-len(files[0]))
+		name, before/1024, time.Since(start).Round(time.Millisecond), keys, max(0, before-len(files[0])))
 	return m
 }
 

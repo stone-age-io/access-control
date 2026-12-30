@@ -28,6 +28,8 @@ const { confirm } = useConfirm()
 const CH_STATUSES = ['active', 'suspended'] as const
 const CRED_TYPES = ['generic', 'wiegand', 'pin', 'mobile'] as const
 const CRED_STATUSES = ['active', 'revoked', 'suspended'] as const
+// codes.Valid in the kit: a person's code becomes a NATS KV key.
+const CODE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$/
 // policykv.CredentialValuePattern: the value becomes a NATS KV key.
 const CRED_VALUE = /^[-/_=.a-zA-Z0-9]*[-/_=a-zA-Z0-9]$/
 
@@ -35,8 +37,8 @@ const CRED_VALUE = /^[-/_=.a-zA-Z0-9]*[-/_=a-zA-Z0-9]$/
 // columns we'll ignore so the operator isn't surprised.
 //
 // One staff file can feed this and the kiosk's importer, which skips columns it does not
-// know as we do. So `code`, the kiosk's name for the employee number, is accepted, and
-// `role` is not an alias for `roles`: there it means worker or foreman.
+// know as we do. `code` and `external_id` mean the same in both (ADR 0013). `role` is not
+// an alias for `roles`: there it means worker or foreman.
 const RECOGNIZED = new Set([
   'name', 'email', 'external_id', 'externalid', 'external id', 'code', 'status',
   'roles', 'credential_value', 'value', 'card_number', 'card',
@@ -45,13 +47,14 @@ const RECOGNIZED = new Set([
 
 // The example template — its header row is the single source of truth for the
 // columns the parser accepts. Shows two badges for one cardholder (repeat the
-// external_id), a multi-role cell, and a credential-less cardholder.
+// external_id), a multi-role cell, a code that came from another application, blank codes
+// to be generated, and a credential-less cardholder.
 const TEMPLATE_CSV = [
-  'name,email,external_id,status,roles,credential_value,credential_type,credential_status,credential_label',
-  'Alice Smith,alice@example.com,EMP-1001,active,staff;managers,CARD-0001,wiegand,active,Alice badge',
-  'Alice Smith,alice@example.com,EMP-1001,active,,MOBILE-ALICE,mobile,active,Alice phone',
-  'Bob Jones,bob@example.com,EMP-1002,active,staff,CARD-0002,wiegand,active,Bob badge',
-  'Carol Vance,carol@example.com,EMP-1003,suspended,,,,,',
+  'code,external_id,name,email,status,roles,credential_value,credential_type,credential_status,credential_label',
+  ',EMP-1001,Alice Smith,alice@example.com,active,staff;managers,CARD-0001,wiegand,active,Alice badge',
+  ',EMP-1001,Alice Smith,alice@example.com,active,,MOBILE-ALICE,mobile,active,Alice phone',
+  '9KD-4PX,EMP-1002,Bob Jones,bob@example.com,active,staff,CARD-0002,wiegand,active,Bob badge',
+  ',EMP-1003,Carol Vance,carol@example.com,suspended,,,,,',
 ].join('\n')
 
 // ---- view state ----
@@ -139,7 +142,7 @@ function getAlias(rec: Record<string, string>, names: string[]): string {
 }
 
 function label(c: Cardholder | undefined): string {
-  return c?.name || c?.email || c?.external_id || 'someone else'
+  return c?.name || c?.email || c?.code || 'someone else'
 }
 
 function normalizeEnum<T extends string>(
@@ -208,12 +211,13 @@ async function buildPlan() {
 
     // Load reference data once; everything else is computed client-side.
     const [chs, creds, roles] = await Promise.all([
-      pb.collection('cardholders').getFullList<Cardholder>({ fields: 'id,external_id,email,name,kind,status', sort: 'name' }),
+      pb.collection('cardholders').getFullList<Cardholder>({ fields: 'id,code,external_id,email,name,kind,status', sort: 'name' }),
       pb.collection('credentials').getFullList<Credential>({ fields: 'id,value,user' }),
       pb.collection('roles').getFullList<Role>({ fields: 'id,code', sort: 'code' }),
     ])
 
     const chById = new Map(chs.map((c) => [c.id, c]))
+    const chByCode = new Map(chs.map((c) => [c.code.toLowerCase(), c]))
     const chByExternalId = new Map<string, Cardholder>()
     const chByEmail = new Map<string, Cardholder>()
     for (const c of chs) {
@@ -233,16 +237,25 @@ async function buildPlan() {
     const credOps: CredentialOp[] = []
     const seenCredValues = new Map<string, number>()
 
-    // A person's rows need not all carry their employee number. Read it off whichever row
-    // pairs it with the email, so those rows are one person rather than two.
-    const EXTERNAL_ID = ['external_id', 'externalid', 'external id', 'code']
+    // A person's rows need not all carry their code and employee number. Read them off
+    // whichever row pairs them, so those rows are one person rather than two.
+    const EXTERNAL_ID = ['external_id', 'externalid', 'external id']
     const numberByEmail = new Map<string, string>()
-    for (const rec of records) {
-      const email = (rec.email ?? '').toLowerCase()
-      const number = getAlias(rec, EXTERNAL_ID)
-      if (email && number && !numberByEmail.has(email)) numberByEmail.set(email, number)
+    const codeByNumber = new Map<string, string>()
+    const codeByEmail = new Map<string, string>()
+    const note = (m: Map<string, string>, k: string, v: string) => {
+      if (k && v && !m.has(k)) m.set(k, v)
     }
-    const keyByEmail = new Map<string, string>()
+    for (const rec of records) {
+      const email = (rec.email ?? '').trim().toLowerCase()
+      const number = getAlias(rec, EXTERNAL_ID)
+      const code = (rec.code ?? '').trim()
+      note(numberByEmail, email, number)
+      note(codeByNumber, number, code)
+      note(codeByEmail, email, code)
+    }
+    // Which person of this file writes each employee number and email. Both are unique.
+    const claimed = new Map<string, string>()
     const matched = new Set<string>()
 
     records.forEach((rec, idx) => {
@@ -254,6 +267,7 @@ async function buildPlan() {
       const email = (rec.email ?? '').trim()
       const emailKey = email.toLowerCase()
       const externalId = getAlias(rec, EXTERNAL_ID) || numberByEmail.get(emailKey) || ''
+      const code = (rec.code ?? '').trim() || codeByNumber.get(externalId) || codeByEmail.get(emailKey) || ''
       const rolesCell = rec.roles ?? ''
       const rolesProvided = rolesCell.trim() !== ''
       const statusRaw = (rec.status ?? '').trim()
@@ -262,20 +276,28 @@ async function buildPlan() {
       const credStatusRaw = (rec.credential_status ?? '').trim()
       const credLabel = getAlias(rec, ['credential_label', 'label'])
 
-      // Match on employee number, then on email, which is how somebody added by hand gets
-      // their number filled in. An email held by a person with a DIFFERENT number is a
-      // conflict and never a match: updating them would overwrite one person with another.
+      // The first of code, employee number and email that is filled in finds the person
+      // (ADR 0013 rule 4). One step goes further: an unknown number and the email of
+      // somebody who has no number is that person, which is how somebody added by hand gets
+      // their number filled in. Whatever then belongs to somebody else is a conflict and
+      // never a match: updating would overwrite one person with another.
       const byNumber = externalId ? chByExternalId.get(externalId) : undefined
       const byEmail = email ? chByEmail.get(emailKey) : undefined
-      const existing = byNumber ?? (byEmail?.external_id && externalId ? undefined : byEmail)
+      const existing = code
+        ? chByCode.get(code.toLowerCase())
+        : byNumber ?? (byEmail?.external_id && externalId ? undefined : byEmail)
       if (existing) matched.add(existing.id)
 
-      // Dedup key: the person already on file, else external_id, else email, else a
-      // synthetic per-row key (those rows can only ever create — they can't be matched or
-      // grouped).
+      // Dedup key: the person already on file, else code, else external_id, else email,
+      // else a synthetic per-row key (those rows can only ever create — they can't be
+      // matched or grouped).
       const key = existing
         ? `id:${existing.id}`
-        : externalId || (email ? `email:${emailKey}` : `__line${line}`)
+        : code
+          ? `code:${code.toLowerCase()}`
+          : externalId
+            ? `number:${externalId}`
+            : email ? `email:${emailKey}` : `line:${line}`
       const firstOccurrence = !chOps.has(key)
 
       if (firstOccurrence) {
@@ -295,16 +317,26 @@ async function buildPlan() {
         const opErrors: string[] = []
         if (unknownRoles.length) opErrors.push(`unknown role code(s): ${unknownRoles.join(', ')}`)
         if (st.error) opErrors.push(`status ${st.error}${existing ? ', so this person is unchanged' : ''}`)
-        // Email is unique, so the server would refuse these. Say it here, where it can
-        // still be fixed, and name the person it belongs to. A skipped person's email is
-        // not written, so it cannot clash.
-        const writesEmail = email !== '' && action !== 'skip'
-        if (writesEmail && byEmail && byEmail.id !== existing?.id) {
-          const number = byEmail.external_id ? ` (${byEmail.external_id})` : ''
-          opErrors.push(`email already belongs to ${label(byEmail)}${number}`)
+        // A row that points at two people. Name the other one, by the code that cannot be
+        // changed to fit the file.
+        const others: [string, Cardholder | undefined][] = [['external_id', byNumber], ['email', byEmail]]
+        for (const [field, other] of others) {
+          if (other && other.id !== existing?.id) {
+            opErrors.push(`${field} already belongs to ${label(other)}, whose code is ${other.code}`)
+          }
         }
-        const emailTakenBy = writesEmail ? keyByEmail.get(emailKey) : undefined
-        if (emailTakenBy) opErrors.push(`email is also on line ${chOps.get(emailTakenBy)!.firstLine}, for a different person`)
+        // Two different people of this file with one number or email. A skipped person's
+        // are not written, so they cannot clash.
+        const claims: [string, string][] = action === 'skip' ? [] : [['external_id', externalId], ['email', emailKey]]
+        for (const [field, value] of claims) {
+          if (!value) continue
+          const owner = claimed.get(`${field}:${value}`)
+          if (owner) opErrors.push(`${field} is also on line ${chOps.get(owner)!.firstLine}, for a different person`)
+          else claimed.set(`${field}:${value}`, key)
+        }
+        if (action === 'create' && code && !CODE.test(code)) {
+          opErrors.push('code may only contain letters, digits, - and _, must start with a letter or digit, and is at most 63 characters')
+        }
         // A visitor stays `kind = visitor`, so staff roles and a card with no end date
         // would be permanent access for somebody the console still treats as a guest.
         if (existing?.kind === 'visitor') {
@@ -316,10 +348,11 @@ async function buildPlan() {
         let createData: Record<string, unknown> | undefined
         let patch: Record<string, unknown> | undefined
         if (action === 'create') {
-          createData = { external_id: externalId, name, email, status: st.value, roles: roleIds }
+          // A blank code is generated by the server.
+          createData = { code, external_id: externalId, name, email, status: st.value, roles: roleIds }
         } else if (action === 'update') {
           // Patch only the columns the CSV actually provides, so blank cells
-          // never clobber existing data.
+          // never clobber existing data. Never the code: it cannot change.
           patch = {}
           if (name) patch.name = name
           if (email) patch.email = email
@@ -327,13 +360,12 @@ async function buildPlan() {
           if (statusRaw) patch.status = st.value
           if (rolesProvided) patch.roles = roleIds
         }
-        if (writesEmail && !emailTakenBy) keyByEmail.set(emailKey, key)
         chOps.set(key, { key, firstLine: line, action, existingId: existing?.id, createData, patch, error: opErrors[0] })
         opErrors.forEach((e) => errors.push(e))
         if (action === 'skip' && externalId && !existing?.external_id) {
           warnings.push('matched by email. Use “Update existing” to save their employee number')
         }
-      } else if (name || email || rolesProvided || statusRaw || externalId) {
+      } else if (name || email || rolesProvided || statusRaw || externalId || code) {
         warnings.push(`repeat cardholder — fields here are ignored (set on line ${chOps.get(key)!.firstLine})`)
       }
 
@@ -358,6 +390,10 @@ async function buildPlan() {
           if (cs.error) cErrors.push(`credential status ${cs.error}`)
           if (!CRED_VALUE.test(credValue)) {
             cErrors.push('credential value may only contain letters, digits and - / _ = . and may not end with a dot')
+          }
+          const holderCode = existing?.code || code
+          if (holderCode && credValue.toLowerCase() === holderCode.toLowerCase()) {
+            cErrors.push("credential value can't be the person's own code, because the code is in every event")
           }
           // Never move a card between people: the row cannot say whether that was meant,
           // and its present holder would be locked out without a word.
@@ -386,8 +422,8 @@ async function buildPlan() {
       rows.push({
         id: `r${line}`,
         line,
-        chLabel: name || email || externalId || '(unnamed)',
-        chKey: externalId || email || '',
+        chLabel: name || email || externalId || code || '(unnamed)',
+        chKey: existing?.code || code || externalId || email || '',
         chAction: firstOccurrence ? chOp.action : 'reuse',
         credValue,
         credType: credValue ? credTypeRaw.trim().toLowerCase() || 'wiegand' : '',
@@ -564,7 +600,7 @@ const ACTION_TONE: Record<string, SoftTone> = {
               v-model="csvText"
               rows="10"
               class="textarea textarea-bordered font-mono text-xs w-full"
-              placeholder="name,email,external_id,status,roles,credential_value,credential_type,credential_status,credential_label&#10;Alice Smith,alice@example.com,EMP-1001,active,staff,CARD-0001,wiegand,active,Alice badge"
+              placeholder="code,external_id,name,email,status,roles,credential_value,credential_type,credential_status,credential_label&#10;,EMP-1001,Alice Smith,alice@example.com,active,staff,CARD-0001,wiegand,active,Alice badge"
             ></textarea>
           </div>
         </div>
@@ -591,8 +627,9 @@ const ACTION_TONE: Record<string, SoftTone> = {
 
       <RailCard title="CSV format" icon="📄">
         <p class="text-xs opacity-60 leading-relaxed">
-          One row per credential. Columns: <code class="text-[11px]">name</code>,
-          <code class="text-[11px]">email</code>, <code class="text-[11px]">external_id</code>,
+          One row per credential. Columns: <code class="text-[11px]">code</code>,
+          <code class="text-[11px]">external_id</code>, <code class="text-[11px]">name</code>,
+          <code class="text-[11px]">email</code>,
           <code class="text-[11px]">status</code>, <code class="text-[11px]">roles</code>,
           <code class="text-[11px]">credential_value</code>, <code class="text-[11px]">credential_type</code>,
           <code class="text-[11px]">credential_status</code>, <code class="text-[11px]">credential_label</code>.
@@ -601,8 +638,9 @@ const ACTION_TONE: Record<string, SoftTone> = {
           <li>Repeat a cardholder's <code class="text-[11px]">external_id</code> (or email) on more rows to add more badges.</li>
           <li>List multiple <code class="text-[11px]">roles</code> in one cell, separated by <code class="text-[11px]">;</code>.</li>
           <li>Leave the credential columns blank for a cardholder with no badge yet.</li>
-          <li>Cardholders match on <code class="text-[11px]">external_id</code> then email; credentials on their value.</li>
-          <li><code class="text-[11px]">external_id</code> is the employee number. <code class="text-[11px]">code</code> works too, so one file can also feed the kiosk.</li>
+          <li>Cardholders match on <code class="text-[11px]">code</code>, then <code class="text-[11px]">external_id</code>, then email; credentials on their value.</li>
+          <li><code class="text-[11px]">code</code> never changes once set. Fill it in when the person already has one in another application, such as the kiosk. Leave it blank to generate one.</li>
+          <li><code class="text-[11px]">external_id</code> is the employee number.</li>
         </ul>
         <button type="button" class="btn btn-sm btn-outline w-full" @click="downloadTemplate">
           ⬇ Download example CSV

@@ -309,17 +309,17 @@ func (r *Runtime) handleTap(tap drivers.Tap) {
 	r.m.IncDecision(d.Allow, d.Reason)
 	r.decisions.add(DecisionRecord{
 		At: tap.At, Portal: tap.Portal, Cred: tap.Credential,
-		User: d.User, Allow: d.Allow, Reason: d.Reason,
+		UserCode: d.UserCode, Allow: d.Allow, Reason: d.Reason,
 	})
 
 	location, ptype := r.portalAddr(tap.Portal)
 	if ptype != "" {
 		if err := r.emit.Emit(r.subs.EventTap(location, ptype, tap.Portal), TapEvent{
-			User:   d.User,
-			Allow:  d.Allow,
-			Reason: d.Reason,
-			TS:     tap.At.UTC().Format(time.RFC3339),
-			Source: tap.Source,
+			UserCode: d.UserCode,
+			Allow:    d.Allow,
+			Reason:   d.Reason,
+			TS:       tap.At.UTC().Format(time.RFC3339),
+			Source:   tap.Source,
 		}); err != nil {
 			r.log.Error("failed to emit tap event", "portal", tap.Portal, "error", err)
 		} else {
@@ -331,7 +331,7 @@ func (r *Runtime) handleTap(tap drivers.Tap) {
 
 	r.log.Info("tap decided",
 		"location", location, "portal", tap.Portal, "cred", tap.Credential,
-		"allow", d.Allow, "reason", d.Reason, "user", d.User)
+		"allow", d.Allow, "reason", d.Reason, "userCode", d.UserCode)
 
 	if d.Allow {
 		if lock, ok := r.lockFor(tap.Portal); ok {
@@ -529,14 +529,17 @@ func (r *Runtime) ClearPosture(portal, actor, reason string, at time.Time) {
 	r.emitState(portal, effective, actor, reason, at)
 }
 
+// GrantBy is who opened a door remotely: an operator (Actor, a record id) or a
+// cardholder from their own badge page (UserCode). Source names the surface it
+// came from (a subjects.Source* value); empty means an operator command.
+type GrantBy struct {
+	Actor, UserCode, Source string
+}
+
 // Grant momentarily energizes the strike for a portal (a command-driven pulse,
 // distinct from a standing posture change) and emits a tap-style audit event so
 // the operator-initiated open is attributable in the timeline. A non-positive
 // seconds falls back to the portal's configured pulse.
-//
-// source names the remote surface that issued the grant (a subjects.Source*
-// value); empty means an operator command, which is what every publisher before
-// the badge tier sent.
 //
 // The grant passes the portal's posture gate first (core.Portals.CommandGrant):
 // under an effective lockdown or disabled posture it is refused, the strike is not
@@ -544,12 +547,12 @@ func (r *Runtime) ClearPosture(portal, actor, reason string, at time.Time) {
 // KV and so sees standing and scheduled posture only. The gate is the same for
 // every source; see policy.DecideCommandGrant for why operator door-pops are not
 // exempt.
-func (r *Runtime) Grant(portal string, seconds int, actor, reason, source string) {
+func (r *Runtime) Grant(portal string, seconds int, by GrantBy, reason string) {
 	if !r.acceptCommand(portal, "grant") {
 		return
 	}
-	if source == "" {
-		source = subjects.SourceCommand
+	if by.Source == "" {
+		by.Source = subjects.SourceCommand
 	}
 	now := time.Now().UTC()
 	var d policy.Decision
@@ -562,8 +565,8 @@ func (r *Runtime) Grant(portal string, seconds int, actor, reason, source string
 	if !d.Allow {
 		r.log.Warn("command grant refused",
 			"portal", portal, "posture", posture, "postureSource", postureSource,
-			"decision", d.Reason, "actor", actor, "source", source, "reason", reason)
-		r.emitGrantEvent(portal, actor, source, d, now)
+			"decision", d.Reason, "actor", by.Actor, "userCode", by.UserCode, "source", by.Source, "reason", reason)
+		r.emitGrantEvent(portal, by, d, now)
 		return
 	}
 
@@ -574,28 +577,27 @@ func (r *Runtime) Grant(portal string, seconds int, actor, reason, source string
 	}
 	// A commanded grant is an authorized open, like a credential grant.
 	r.noteGrant(portal, now)
-	r.log.Info("command grant", "portal", portal, "seconds", seconds, "actor", actor, "reason", reason)
-	r.emitGrantEvent(portal, actor, source, d, now)
+	r.log.Info("command grant", "portal", portal, "seconds", seconds, "actor", by.Actor, "userCode", by.UserCode, "reason", reason)
+	r.emitGrantEvent(portal, by, d, now)
 }
 
 // emitGrantEvent records a commanded grant, allowed or refused, as a tap event.
 // Operator-initiated grants belong in the access trail, and so do refused ones:
 // a door-pop bounced by a lockdown is exactly what an investigator asks about.
-// Source marks it as a commanded open rather than a card read. Without it the two
-// are separable only by string-prefixing the actor, which is exactly the forensic
-// question Source exists to answer. There is no cred, so the entry-disarm sink
+// Source marks it as a commanded open rather than a card read. There is no cred, so the entry-disarm sink
 // ignores it either way.
-func (r *Runtime) emitGrantEvent(portal, actor, source string, d policy.Decision, at time.Time) {
+func (r *Runtime) emitGrantEvent(portal string, by GrantBy, d policy.Decision, at time.Time) {
 	location, ptype := r.portalAddr(portal)
 	if ptype == "" {
 		return
 	}
 	if err := r.emit.Emit(r.subs.EventTap(location, ptype, portal), TapEvent{
-		User:   actor,
-		Allow:  d.Allow,
-		Reason: d.Reason,
-		TS:     at.Format(time.RFC3339),
-		Source: source,
+		UserCode: by.UserCode,
+		Actor:    by.Actor,
+		Allow:    d.Allow,
+		Reason:   d.Reason,
+		TS:       at.Format(time.RFC3339),
+		Source:   by.Source,
 	}); err != nil {
 		r.log.Error("failed to emit command-grant event", "portal", portal, "error", err)
 	} else {
@@ -650,7 +652,7 @@ func (r *Runtime) DeleteAuxInput(code string) {
 // DriveOutput drives a named aux output relay (see core.Aux.OutputCommand for
 // the actions). Ignored for aux outputs this controller does not drive (commands
 // are location-wildcarded, like posture/grant).
-func (r *Runtime) DriveOutput(code, action string, seconds int, actor, reason string) {
+func (r *Runtime) DriveOutput(code, action string, seconds int, by, reason string) {
 	r.mu.RLock()
 	op, driven, known := r.aux.OutputCommand(code, action, seconds)
 	lock := r.auxLocks[code]
@@ -682,7 +684,7 @@ func (r *Runtime) DriveOutput(code, action string, seconds int, actor, reason st
 		}
 		// Momentary: the standing energized state is unchanged.
 	}
-	r.log.Info("aux output driven", "code", code, "action", action, "actor", actor, "reason", reason)
+	r.log.Info("aux output driven", "code", code, "action", action, "by", by, "reason", reason)
 }
 
 // setAuxInput folds an aux input transition into core.Aux (see Aux.Input for
@@ -773,15 +775,15 @@ func (r *Runtime) emitIntrusionAlarm(area, point string, at time.Time) {
 	}
 
 	if err := r.emit.Emit(r.subs.EventAlarm(location, subjects.AreaType, area), map[string]any{
-		"type":  AlarmIntrusion,
-		"point": point,
-		"ts":    at.UTC().Format(time.RFC3339),
+		"type":       AlarmIntrusion,
+		"point_code": point,
+		"ts":         at.UTC().Format(time.RFC3339),
 	}); err != nil {
 		r.log.Error("failed to emit intrusion alarm", "area", area, "point", point, "error", err)
 		return
 	}
 	r.m.IncEventPublished("alarm")
-	r.alarms.add(AlarmRecord{At: at, Portal: area, Kind: AlarmIntrusion})
+	r.alarms.add(AlarmRecord{At: at, Thing: area, Kind: AlarmIntrusion})
 	r.log.Info("intrusion alarm", "location", location, "area", area, "point", point)
 }
 
@@ -819,7 +821,7 @@ func (r *Runtime) EmitAlarm(portal, alarmType string, at time.Time) {
 		return
 	}
 	r.m.IncEventPublished("alarm")
-	r.alarms.add(AlarmRecord{At: at, Portal: portal, Kind: alarmType})
+	r.alarms.add(AlarmRecord{At: at, Thing: portal, Kind: alarmType})
 }
 
 func (r *Runtime) emitState(portal, posture, actor, reason string, at time.Time) {

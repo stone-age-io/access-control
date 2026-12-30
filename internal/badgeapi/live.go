@@ -80,12 +80,12 @@ func (h *handler) live(e *core.RequestEvent) error {
 //
 // Extracted from the route for the same reason as buildMe: the operator's read-only
 // preview must render the holder's actual plan, pins and all, not a lookalike.
-func (h *handler) buildLive(ctx context.Context, cardholderID string) liveResponse {
+func (h *handler) buildLive(ctx context.Context, userCode string) liveResponse {
 	snap, err := h.snapshot(ctx)
 	if err != nil {
 		// Fail soft with an empty list: the Access tab's own list still works, so a NATS
 		// hiccup costs the plan rather than the page.
-		h.log.Error("badge live: policy snapshot unavailable", "cardholder", cardholderID, "error", err)
+		h.log.Error("badge live: policy snapshot unavailable", "cardholder", userCode, "error", err)
 		return liveResponse{Locations: []liveLocation{}}
 	}
 
@@ -133,7 +133,7 @@ func (h *handler) buildLive(ctx context.Context, cardholderID string) liveRespon
 		return entry
 	}
 
-	portalCodes := snap.PortalsFor(cardholderID)
+	portalCodes := snap.PortalsFor(userCode)
 	sort.Strings(portalCodes)
 	for _, code := range portalCodes {
 		rec, err := h.app.FindFirstRecordByData("portals", "code", code)
@@ -149,7 +149,7 @@ func (h *handler) buildLive(ctx context.Context, cardholderID string) liveRespon
 		}
 	}
 
-	outputCodes := snap.OutputsFor(cardholderID)
+	outputCodes := snap.OutputsFor(userCode)
 	sort.Strings(outputCodes)
 	for _, code := range outputCodes {
 		rec, err := h.app.FindFirstRecordByData("aux_output", "code", code)

@@ -15,7 +15,7 @@ import (
 // NATS and drives the Runtime:
 //
 //	{app}.{location}.cmd.{type}.{thing}.posture {posture, actor, reason, until?}
-//	{app}.{location}.cmd.{type}.{thing}.grant   {seconds, actor, reason}
+//	{app}.{location}.cmd.{type}.{thing}.grant   {seconds, actor or user_code, reason, source?}
 //	{app}.{location}.evt.fire                   {active}
 //
 // posture installs/clears a runtime override (posture "clear" reverts to the
@@ -109,9 +109,12 @@ func (h *CommandHandler) onGrant(msg *nats.Msg) {
 		return
 	}
 	var cmd struct {
-		Seconds int    `json:"seconds"`
-		Actor   string `json:"actor"`
-		Reason  string `json:"reason"`
+		Seconds int `json:"seconds"`
+		// An operator is Actor, a record id. A cardholder who opens the door from
+		// their badge page is UserCode.
+		Actor    string `json:"actor"`
+		UserCode string `json:"user_code"`
+		Reason   string `json:"reason"`
 		// Source marks WHICH remote surface issued this grant, so the emitted event
 		// stays forensically honest: an operator's door-pop and a cardholder's own
 		// remote unlock both arrive here as cmd.grant, and the resulting tap event
@@ -123,7 +126,7 @@ func (h *CommandHandler) onGrant(msg *nats.Msg) {
 		h.log.Error("bad grant command", "subject", msg.Subject, "error", err)
 		return
 	}
-	h.rt.Grant(portal, cmd.Seconds, cmd.Actor, cmd.Reason, cmd.Source)
+	h.rt.Grant(portal, cmd.Seconds, GrantBy{Actor: cmd.Actor, UserCode: cmd.UserCode, Source: cmd.Source}, cmd.Reason)
 }
 
 func (h *CommandHandler) onOutput(msg *nats.Msg) {
@@ -133,16 +136,21 @@ func (h *CommandHandler) onOutput(msg *nats.Msg) {
 		return
 	}
 	var cmd struct {
-		Action  string `json:"action"`
-		Seconds int    `json:"seconds"`
-		Actor   string `json:"actor"`
-		Reason  string `json:"reason"`
+		Action   string `json:"action"`
+		Seconds  int    `json:"seconds"`
+		Actor    string `json:"actor"`
+		UserCode string `json:"user_code"`
+		Reason   string `json:"reason"`
 	}
 	if err := json.Unmarshal(msg.Data, &cmd); err != nil {
 		h.log.Error("bad output command", "subject", msg.Subject, "error", err)
 		return
 	}
-	h.rt.DriveOutput(code, cmd.Action, cmd.Seconds, cmd.Actor, cmd.Reason)
+	by := cmd.Actor
+	if by == "" {
+		by = cmd.UserCode
+	}
+	h.rt.DriveOutput(code, cmd.Action, cmd.Seconds, by, cmd.Reason)
 }
 
 func (h *CommandHandler) onFire(msg *nats.Msg) {

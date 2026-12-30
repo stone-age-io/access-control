@@ -126,7 +126,7 @@ func TestRuntimeGrantPulses(t *testing.T) {
 		t.Errorf("pulses = %v, want [5]", got)
 	}
 	taps := emit.taps()
-	if len(taps) != 1 || !taps[0].Allow || taps[0].Reason != policy.ReasonAllowGrant || taps[0].User != "alice" {
+	if len(taps) != 1 || !taps[0].Allow || taps[0].Reason != policy.ReasonAllowGrant || taps[0].UserCode != "alice" {
 		t.Errorf("tap events = %+v, want one allow_grant for alice", taps)
 	}
 	if !emit.hasSubject("acc.hq.evt.door.lobby-main.tap") {
@@ -216,7 +216,7 @@ func TestGrantStampsSource(t *testing.T) {
 		{subjects.SourceBadge, subjects.SourceBadge},
 	} {
 		rt, _, _, emit := runtimeFor(t)
-		rt.Grant(lobby, 5, "guard", "buzz in", tc.sent)
+		rt.Grant(lobby, 5, GrantBy{Actor: "guard", Source: tc.sent}, "buzz in")
 
 		if len(emit.events) != 1 {
 			t.Fatalf("sent=%q: emitted %d events, want 1", tc.sent, len(emit.events))
@@ -252,7 +252,7 @@ func TestGrantRefusedUnderOverride(t *testing.T) {
 		} {
 			rt, _, lock, emit := runtimeFor(t)
 			rt.SetPosture(lobby, tc.posture, "guard", "incident", ny(t, 2026, 1, 5, 8, 0))
-			rt.Grant(lobby, 5, "badge:holder", "remote_unlock", src.sent)
+			rt.Grant(lobby, 5, GrantBy{UserCode: "holder", Source: src.sent}, "remote_unlock")
 
 			if got := lock.Pulses(); len(got) != 0 {
 				t.Errorf("%s/source=%q: pulses = %v, want none", tc.posture, src.sent, got)
@@ -261,8 +261,8 @@ func TestGrantRefusedUnderOverride(t *testing.T) {
 			if len(taps) != 1 {
 				t.Fatalf("%s/source=%q: tap events = %+v, want exactly one", tc.posture, src.sent, taps)
 			}
-			if ev := taps[0]; ev.Allow || ev.Reason != tc.wantReason || ev.Source != src.want || ev.User != "badge:holder" {
-				t.Errorf("%s/source=%q: tap event = %+v, want deny %q, source %q, user badge:holder",
+			if ev := taps[0]; ev.Allow || ev.Reason != tc.wantReason || ev.Source != src.want || ev.UserCode != "holder" {
+				t.Errorf("%s/source=%q: tap event = %+v, want deny %q, source %q, user_code holder",
 					tc.posture, src.sent, ev, tc.wantReason, src.want)
 			}
 			if !emit.hasSubject("acc.hq.evt.door.lobby-main.tap") {
@@ -284,15 +284,15 @@ func TestGrantRefusedUnderOverride(t *testing.T) {
 // snapshot; the controller now agrees for an operator door-pop as well.
 func TestGrantRefusedUnderStandingAndScheduledLockdown(t *testing.T) {
 	for name, portal := range map[string]string{
-		"standing":  `{"code":"lobby-main","type":"door","location":"hq","posture":"lockdown","pulseSeconds":5,"controller":"ctrl-hq-1"}`,
-		"scheduled": `{"code":"lobby-main","type":"door","location":"hq","posture":"secure","pulseSeconds":5,"controller":"ctrl-hq-1","autoPosture":"lockdown","autoSchedule":"always"}`,
+		"standing":  `{"code":"lobby-main","type":"door","location":"hq","posture":"lockdown","pulse_seconds":5,"controller_code":"ctrl-hq-1"}`,
+		"scheduled": `{"code":"lobby-main","type":"door","location":"hq","posture":"secure","pulse_seconds":5,"controller_code":"ctrl-hq-1","auto_posture":"lockdown","auto_schedule_code":"always"}`,
 	} {
 		rt, _, lock, emit := runtimeFor(t)
 		// Grant reads the wall clock, so the scheduled case needs a window that is
 		// open whenever the test runs.
 		rt.store.apply("sched.always", []byte(`{"code":"always","windows":[{"days":[1,2,3,4,5,6,7],"start":"00:00","end":"24:00"}]}`))
 		rt.store.apply("portal.lobby-main", []byte(portal))
-		rt.Grant(lobby, 5, "guard", "buzz in", "")
+		rt.Grant(lobby, 5, GrantBy{Actor: "guard"}, "buzz in")
 
 		if got := lock.Pulses(); len(got) != 0 {
 			t.Errorf("%s: pulses = %v, want none", name, got)
@@ -310,7 +310,7 @@ func TestGrantAllowedOutsideLockdown(t *testing.T) {
 	for _, p := range []string{policy.PostureFreeAccess, policy.PostureUnlocked} {
 		rt, _, lock, emit := runtimeFor(t)
 		rt.SetPosture(lobby, p, "guard", "open house", ny(t, 2026, 1, 5, 8, 0))
-		rt.Grant(lobby, 4, "guard", "buzz in", "")
+		rt.Grant(lobby, 4, GrantBy{Actor: "guard"}, "buzz in")
 		if got := lock.Pulses(); len(got) != 1 || got[0] != 4 {
 			t.Errorf("%s: pulses = %v, want [4]", p, got)
 		}
@@ -322,9 +322,9 @@ func TestGrantAllowedOutsideLockdown(t *testing.T) {
 	rt, _, lock, emit := runtimeFor(t)
 	at := ny(t, 2026, 1, 5, 8, 0)
 	rt.SetPosture(lobby, policy.PostureLockdown, "guard", "incident", at)
-	rt.Grant(lobby, 0, "guard", "buzz in", "")
+	rt.Grant(lobby, 0, GrantBy{Actor: "guard"}, "buzz in")
 	rt.ClearPosture(lobby, "guard", "all clear", at)
-	rt.Grant(lobby, 0, "guard", "buzz in", "")
+	rt.Grant(lobby, 0, GrantBy{Actor: "guard"}, "buzz in")
 
 	if got := lock.Pulses(); len(got) != 1 || got[0] != 5 {
 		t.Errorf("pulses = %v, want [5]: refused under lockdown, then the portal's pulse once cleared", got)
@@ -345,7 +345,7 @@ func TestRuntimeIgnoresCommandsForUndrivenPortal(t *testing.T) {
 
 	rt.SetPosture("side-gate", policy.PostureLockdown, "guard", "incident", at)
 	rt.ClearPosture("side-gate", "guard", "all clear", at)
-	rt.Grant("side-gate", 5, "guard", "buzz in", "")
+	rt.Grant("side-gate", 5, GrantBy{Actor: "guard"}, "buzz in")
 
 	if len(emit.events) != 0 {
 		t.Errorf("emitted %d events for an undriven portal, want 0: %+v", len(emit.events), emit.events)
@@ -402,7 +402,7 @@ func TestRuntimeFreeAccessDoesNotHold(t *testing.T) {
 func TestReconcileHoldsScheduledPosture(t *testing.T) {
 	rt, _, lock, _ := runtimeFor(t)
 	// Auto-unlock lobby-main during business hours.
-	rt.store.apply("portal.lobby-main", []byte(`{"code":"lobby-main","type":"door","location":"hq","posture":"secure","pulseSeconds":5,"controller":"ctrl-hq-1","autoPosture":"unlocked","autoSchedule":"business-hours"}`))
+	rt.store.apply("portal.lobby-main", []byte(`{"code":"lobby-main","type":"door","location":"hq","posture":"secure","pulse_seconds":5,"controller_code":"ctrl-hq-1","auto_posture":"unlocked","auto_schedule_code":"business-hours"}`))
 
 	rt.reconcileHolds(ny(t, 2026, 1, 5, 9, 0)) // Mon in-hours
 	if !lock.Held() {
@@ -420,7 +420,7 @@ func TestReconcileHoldsScheduledPosture(t *testing.T) {
 func TestReconcileHoldsKeepsPreviousWhenUnresolved(t *testing.T) {
 	rt, _, lock, _ := runtimeFor(t)
 	// Point at a schedule that does not exist in the store.
-	rt.store.apply("portal.lobby-main", []byte(`{"code":"lobby-main","type":"door","location":"hq","posture":"secure","pulseSeconds":5,"controller":"ctrl-hq-1","autoPosture":"unlocked","autoSchedule":"ghost-schedule"}`))
+	rt.store.apply("portal.lobby-main", []byte(`{"code":"lobby-main","type":"door","location":"hq","posture":"secure","pulse_seconds":5,"controller_code":"ctrl-hq-1","auto_posture":"unlocked","auto_schedule_code":"ghost-schedule"}`))
 	_ = lock.SetHeld(true) // a previously-held door
 
 	rt.reconcileHolds(ny(t, 2026, 1, 5, 9, 0))
@@ -447,7 +447,7 @@ func TestRuntimeLockdownOverride(t *testing.T) {
 // window and never pulses (egress is mechanical).
 func TestRuntimeRexUnlockPulses(t *testing.T) {
 	rt, _, lock, _ := runtimeFor(t)
-	rt.store.apply("portal.lobby-main", []byte(`{"code":"lobby-main","type":"door","location":"hq","posture":"secure","pulseSeconds":5,"controller":"ctrl-hq-1","rexUnlock":true}`))
+	rt.store.apply("portal.lobby-main", []byte(`{"code":"lobby-main","type":"door","location":"hq","posture":"secure","pulse_seconds":5,"controller_code":"ctrl-hq-1","rex_unlock":true}`))
 
 	rt.handleInput(drivers.InputEvent{Kind: drivers.InputREX, Portal: "lobby-main", Active: true, At: ny(t, 2026, 1, 5, 9, 0)})
 

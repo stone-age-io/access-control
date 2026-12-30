@@ -90,18 +90,18 @@ func DecideArea(p *Policy, loc *time.Location, cred, area, action string, atUTC 
 				continue // schedule not yet synced; can't confirm an open window
 			}
 			if windowOpen(sched, loc, atUTC, p.Holidays[a.Location]) {
-				return Decision{Allow: true, Reason: ReasonAllowAreaGrant, User: u.ID}
+				return Decision{Allow: true, Reason: ReasonAllowAreaGrant, UserCode: u.Code}
 			}
 		}
 	}
 
 	switch {
 	case rightHeld:
-		return Decision{Reason: ReasonDenyScheduleClosed, User: u.ID}
+		return Decision{Reason: ReasonDenyScheduleClosed, UserCode: u.Code}
 	case areaReachable:
-		return Decision{Reason: ReasonDenyNoAreaRight, User: u.ID}
+		return Decision{Reason: ReasonDenyNoAreaRight, UserCode: u.Code}
 	default:
-		return Decision{Reason: ReasonDenyNoAccess, User: u.ID}
+		return Decision{Reason: ReasonDenyNoAccess, UserCode: u.Code}
 	}
 }
 
@@ -149,15 +149,15 @@ func DecideOutput(p *Policy, loc *time.Location, cred, output string, atUTC time
 				continue
 			}
 			if windowOpen(sched, loc, atUTC, p.Holidays[o.Location]) {
-				return Decision{Allow: true, Reason: ReasonAllowOutputGrant, User: u.ID}
+				return Decision{Allow: true, Reason: ReasonAllowOutputGrant, UserCode: u.Code}
 			}
 		}
 	}
 
 	if reachable {
-		return Decision{Reason: ReasonDenyScheduleClosed, User: u.ID}
+		return Decision{Reason: ReasonDenyScheduleClosed, UserCode: u.Code}
 	}
-	return Decision{Reason: ReasonDenyNoAccess, User: u.ID}
+	return Decision{Reason: ReasonDenyNoAccess, UserCode: u.Code}
 }
 
 // grantsArmAction reports whether this group carries the right for the given arm
@@ -174,7 +174,7 @@ func (g AccessGroup) grantsArmAction(action string) bool {
 	}
 }
 
-// ArmRights flattens a wire `areaRights` list into the two booleans AccessGroup
+// ArmRights flattens a wire `area_rights` list into the two booleans AccessGroup
 // carries. Unknown entries are ignored (fail closed: they grant nothing), and an
 // empty or nil list yields neither right — which is the whole reason a group with
 // areas but no rights denies with ReasonDenyNoAreaRight rather than silently

@@ -6,7 +6,7 @@ import type { SoftTone } from './badges'
  *
  * An area can span several controllers; each writes its OWN shadow row
  * (point_status kind=area, same code, distinct controller) and stamps the FULL
- * participant set into payload.peers. We use peers as the denominator so a
+ * participant set into payload.peer_controller_codes. We use peers as the denominator so a
  * participant that was offline at arm time (and never wrote a shadow) shows as
  * missing rather than being silently ignored:
  *
@@ -29,9 +29,9 @@ export interface ArmAggregate {
 export function aggregateArm(rows: PointStatus[]): ArmAggregate {
   if (rows.length === 0) return { state: 'unknown', armed: 0, total: 0 }
 
-  const withPeers = rows.find((r) => Array.isArray(r.payload?.peers))
+  const withPeers = rows.find((r) => Array.isArray(r.payload?.peer_controller_codes))
   const peers: string[] =
-    (withPeers?.payload?.peers as string[] | undefined) ?? rows.map((r) => r.controller)
+    (withPeers?.payload?.peer_controller_codes as string[] | undefined) ?? rows.map((r) => r.controller)
   const total = peers.length
 
   const byController = new Map(rows.map((r) => [r.controller, r.state]))

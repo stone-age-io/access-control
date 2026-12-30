@@ -43,7 +43,7 @@ func applyProjector(t *testing.T) (*Projector, *[]capturedEvent) {
 const zone1Key = statuskv.PrefixArea + "ctrl-hq-1.zone1"
 
 func areaShadow(arm, source string) []byte {
-	return []byte(`{"code":"zone1","location":"hq","controller":"ctrl-hq-1","arm":"` + arm +
+	return []byte(`{"code":"zone1","location":"hq","controller_code":"ctrl-hq-1","arm":"` + arm +
 		`","source":"` + source + `","peers":["ctrl-hq-1"],"updatedAt":"2026-01-05T18:00:00Z"}`)
 }
 
@@ -75,8 +75,8 @@ func TestArmTransitionEmits(t *testing.T) {
 	if ev.body["arm"] != "armed" || ev.body["previous"] != "disarmed" {
 		t.Errorf("arm/previous = %v/%v, want armed/disarmed", ev.body["arm"], ev.body["previous"])
 	}
-	if ev.body["controller"] != "ctrl-hq-1" || ev.body["armSource"] != "scheduled" {
-		t.Errorf("controller/armSource = %v/%v, want ctrl-hq-1/scheduled", ev.body["controller"], ev.body["armSource"])
+	if ev.body["controller_code"] != "ctrl-hq-1" || ev.body["arm_source"] != "scheduled" {
+		t.Errorf("controller_code/arm_source = %v/%v, want ctrl-hq-1/scheduled", ev.body["controller_code"], ev.body["arm_source"])
 	}
 	// `source` on an events row is a select over reader transports and actors
 	// (nats/osdp/command/badge), filled by the audit consumer from body["source"].
@@ -105,8 +105,8 @@ func TestArmUnchangedDoesNotEmit(t *testing.T) {
 // stays in the shadow; promoting it to an event is a separate, opt-in decision.
 func TestPortalStateDoesNotEmit(t *testing.T) {
 	p, got := applyProjector(t)
-	closed := []byte(`{"code":"lobby-main","location":"hq","controller":"ctrl-hq-1","door":"closed","posture":"secure","source":"standing","updatedAt":"2026-01-05T09:00:00Z"}`)
-	open := []byte(`{"code":"lobby-main","location":"hq","controller":"ctrl-hq-1","door":"open","posture":"secure","source":"standing","updatedAt":"2026-01-05T09:01:00Z"}`)
+	closed := []byte(`{"code":"lobby-main","location":"hq","controller_code":"ctrl-hq-1","door":"closed","posture":"secure","source":"standing","updated_at":"2026-01-05T09:00:00Z"}`)
+	open := []byte(`{"code":"lobby-main","location":"hq","controller_code":"ctrl-hq-1","door":"open","posture":"secure","source":"standing","updated_at":"2026-01-05T09:01:00Z"}`)
 	p.apply(statuskv.PrefixPortal+"lobby-main", closed)
 	p.apply(statuskv.PrefixPortal+"lobby-main", open)
 
@@ -116,7 +116,7 @@ func TestPortalStateDoesNotEmit(t *testing.T) {
 }
 
 func TestRowForPortal(t *testing.T) {
-	val := []byte(`{"code":"lobby-main","location":"hq","controller":"ctrl-hq-1","door":"open","posture":"unlocked","source":"scheduled","held":true,"updatedAt":"2026-01-05T09:00:00Z"}`)
+	val := []byte(`{"code":"lobby-main","location":"hq","controller_code":"ctrl-hq-1","door":"open","posture":"unlocked","source":"scheduled","held":true,"updated_at":"2026-01-05T09:00:00Z"}`)
 	r, ok := rowFor(statuskv.PrefixPortal+"lobby-main", val)
 	if !ok {
 		t.Fatal("rowFor portal returned ok=false")
@@ -136,7 +136,7 @@ func TestRowForPortal(t *testing.T) {
 }
 
 func TestRowForAuxOutput(t *testing.T) {
-	val := []byte(`{"code":"gate-1","location":"hq","controller":"ctrl-hq-1","energized":true,"updatedAt":"2026-01-05T09:00:00Z"}`)
+	val := []byte(`{"code":"gate-1","location":"hq","controller_code":"ctrl-hq-1","energized":true,"updated_at":"2026-01-05T09:00:00Z"}`)
 	r, ok := rowFor(statuskv.PrefixAuxOut+"gate-1", val)
 	if !ok || r.kind != statuskv.KindAuxOutput || r.state != "energized" {
 		t.Fatalf("aux output row = %+v (ok=%v)", r, ok)
@@ -144,7 +144,7 @@ func TestRowForAuxOutput(t *testing.T) {
 }
 
 func TestRowForAuxInput(t *testing.T) {
-	val := []byte(`{"code":"dock","location":"hq","controller":"ctrl-hq-1","active":false,"updatedAt":"2026-01-05T09:00:00Z"}`)
+	val := []byte(`{"code":"dock","location":"hq","controller_code":"ctrl-hq-1","active":false,"updated_at":"2026-01-05T09:00:00Z"}`)
 	r, ok := rowFor(statuskv.PrefixAuxIn+"dock", val)
 	if !ok || r.kind != statuskv.KindAuxInput || r.state != "inactive" {
 		t.Fatalf("aux input row = %+v (ok=%v)", r, ok)
@@ -154,7 +154,7 @@ func TestRowForAuxInput(t *testing.T) {
 // An area shadow has a compound key (area.<controller>.<code>); rowFor takes the
 // bare code/controller from the value, and peers/source ride the payload.
 func TestRowForArea(t *testing.T) {
-	val := []byte(`{"code":"zone1","location":"hq","controller":"ctrl-hq-1","arm":"armed","source":"override","peers":["ctrl-hq-1","ctrl-hq-2"],"updatedAt":"2026-01-05T09:00:00Z"}`)
+	val := []byte(`{"code":"zone1","location":"hq","controller_code":"ctrl-hq-1","arm":"armed","source":"override","peer_controller_codes":["ctrl-hq-1","ctrl-hq-2"],"updated_at":"2026-01-05T09:00:00Z"}`)
 	r, ok := rowFor(statuskv.PrefixArea+"ctrl-hq-1.zone1", val)
 	if !ok {
 		t.Fatal("rowFor area returned ok=false")
@@ -165,9 +165,9 @@ func TestRowForArea(t *testing.T) {
 	if r.state != "armed" || r.location != "hq" {
 		t.Errorf("state=%q location=%q, want armed/hq", r.state, r.location)
 	}
-	peers, _ := r.payload["peers"].([]any)
+	peers, _ := r.payload["peer_controller_codes"].([]any)
 	if len(peers) != 2 {
-		t.Errorf("payload peers = %v, want 2 entries", r.payload["peers"])
+		t.Errorf("payload peer_controller_codes = %v, want 2 entries", r.payload["peer_controller_codes"])
 	}
 }
 

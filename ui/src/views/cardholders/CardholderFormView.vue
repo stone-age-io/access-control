@@ -6,6 +6,8 @@ import { useToast } from '@/composables/useToast'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
 import { useFileUrl } from '@/composables/useFileUrl'
 import { withCardholderPassword } from '@/utils/cardholderPassword'
+import { fieldErrors } from '@/utils/fieldErrors'
+import { policyKey } from '@/utils/policyKey'
 import { useAuthStore } from '@/stores/auth'
 import type { Cardholder, CardholderStatus, Role, User } from '@/types/pocketbase'
 import type { BadgeInviteResponse, BadgeKind } from '@/types/badge'
@@ -26,6 +28,7 @@ const isEdit = computed(() => !!recordId)
 const STATUSES: CardholderStatus[] = ['active', 'suspended']
 
 const form = ref({
+  code: '',
   external_id: '',
   name: '',
   email: '',
@@ -181,7 +184,7 @@ const { markClean } = useUnsavedChanges(() => ({
   badgeSendInvite: badgeSendInvite.value,
 }))
 
-const kvKey = computed(() => (recordId ? `user.${recordId}` : ''))
+const kvKey = computed(() => policyKey('cardholders', form.value))
 
 async function loadOptions() {
   try {
@@ -212,6 +215,7 @@ async function loadRecord() {
     const c = await pb.collection('cardholders').getOne<Cardholder>(recordId)
     existing.value = c
     form.value = {
+      code: c.code,
       external_id: c.external_id || '',
       name: c.name || '',
       email: c.email || '',
@@ -288,9 +292,12 @@ async function handleSubmit() {
     } else {
       // cardholders is an auth collection, so the create REQUEST needs a password
       // even for someone who will never sign in. See utils/cardholderPassword.
-      const created = await pb.collection('cardholders').create<Cardholder>(withCardholderPassword(data))
+      // The code is sent only here, because it cannot change. Blank means generate one.
+      const created = await pb
+        .collection('cardholders')
+        .create<Cardholder>(withCardholderPassword({ ...data, code: form.value.code.trim() }))
       id = created.id
-      toast.success('Cardholder created')
+      toast.success(`Cardholder created: ${created.code}`)
     }
 
     // The save is done — badge login included, since it is the same record. Only the
@@ -310,7 +317,8 @@ async function handleSubmit() {
     markClean()
     router.push(`/cardholders/${id}`)
   } catch (err: any) {
-    toast.error(err?.message || 'Failed to save cardholder')
+    errors.value = fieldErrors(err) // a code or number that is taken
+    toast.error(Object.values(errors.value)[0] || err?.message || 'Failed to save cardholder')
   } finally {
     loading.value = false
   }
@@ -334,7 +342,7 @@ onMounted(async () => {
       :title="isEdit ? 'Edit Cardholder' : 'New Cardholder'"
       :breadcrumbs="[{ label: 'Cardholders', to: '/cardholders' }, { label: isEdit ? 'Edit' : 'New' }]"
       :kv-key="kvKey"
-      :kv-placeholder="'user.<assigned on save>'"
+      :kv-placeholder="'user.<code>'"
     >
       <BaseCard title="Cardholder">
         <div class="space-y-4">
@@ -348,8 +356,15 @@ onMounted(async () => {
           </div>
 
           <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <FormField label="External ID" hint="Optional IdP/LDAP/CSV key.">
-              <input v-model="form.external_id" type="text" placeholder="ldap-12345" class="input input-bordered font-mono" />
+            <FormField
+              label="Code"
+              :error="errors.code"
+              :hint="isEdit ? 'A code can\'t change.' : 'Optional. Leave it blank to generate one. It can\'t change later.'"
+            >
+              <input v-model="form.code" type="text" :disabled="isEdit" class="input input-bordered font-mono" />
+            </FormField>
+            <FormField label="External ID" :error="errors.external_id" hint="Optional. Their employee number, for example.">
+              <input v-model="form.external_id" type="text" placeholder="EMP-1001" class="input input-bordered font-mono" />
             </FormField>
             <FormField label="Status">
               <select v-model="form.status" class="select select-bordered">

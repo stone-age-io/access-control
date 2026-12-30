@@ -16,7 +16,7 @@ import SoftBadge from '@/components/ui/SoftBadge.vue'
 interface SimResult {
   allow: boolean
   reason: string
-  user: string
+  userCode: string
   pulse: number
   posture: Posture | ''
   postureSource: 'standing' | 'scheduled' | 'override' | ''
@@ -185,7 +185,7 @@ onMounted(loadOptions)
         </div>
         <div>
           <div class="opacity-50 text-xs">Cardholder</div>
-          <div class="font-medium">{{ result.user || '—' }}</div>
+          <div class="font-medium">{{ result.userCode || '—' }}</div>
         </div>
         <div v-if="result.allow">
           <div class="opacity-50 text-xs">Strike pulse</div>

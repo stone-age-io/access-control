@@ -36,13 +36,12 @@ const emit = defineEmits<{ close: [] }>()
           <!-- Only rows from before ADR 0010 have one: the tap event no longer
                carries the credential value. -->
           <div v-if="event.credential"><span class="opacity-50 text-xs uppercase block">Credential</span><code>{{ event.credential }}</code></div>
-          <!-- The one place the raw id stays on screen: this is the forensic
-               join key, and a detail dialog is where someone is asking exactly
-               that. Elsewhere the name alone is what an operator wants. -->
+          <!-- The one place the code stays on screen beside the name. Elsewhere the
+               name alone is what an operator wants. -->
           <div>
-            <span class="opacity-50 text-xs uppercase block">User</span>
+            <span class="opacity-50 text-xs uppercase block">{{ event.actor ? 'Operator' : 'User' }}</span>
             <span>{{ eventUser(event) || '-' }}</span>
-            <code v-if="event.user_name && event.user" class="block text-xs opacity-50">{{ event.user }}</code>
+            <code v-if="event.user_name" class="block text-xs opacity-50">{{ event.user_code }}</code>
           </div>
           <div><span class="opacity-50 text-xs uppercase block">Source</span>
             <SoftBadge v-if="event.source">{{ event.source }}</SoftBadge>

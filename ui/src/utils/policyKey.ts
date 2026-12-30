@@ -2,7 +2,7 @@
 // Mirrors the key scheme in internal/policykv/wire.go — "<prefix><natural-key>"
 // — so the UI shows operators exactly what the mirror will write. The natural
 // key is the stable `code` for most collections, the PocketBase record id for
-// cardholders and holidays, and the raw value for credentials.
+// holidays, and the raw value for credentials.
 
 const PREFIX: Record<string, string> = {
   locations: 'location.',
@@ -24,7 +24,7 @@ export function policyKey(collection: string, rec: Record<string, any>): string 
   const prefix = PREFIX[collection]
   if (!prefix) return ''
   let natural = ''
-  if (collection === 'cardholders' || collection === 'holidays') natural = rec.id || ''
+  if (collection === 'holidays') natural = rec.id || ''
   else if (collection === 'credentials') natural = rec.value || ''
   else natural = rec.code || ''
   if (!natural) return ''

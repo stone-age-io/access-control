@@ -45,8 +45,8 @@ func TestRealSourceRendersFreshController(t *testing.T) {
 	if len(rep.Portals) != 0 {
 		t.Errorf("portals = %d, want 0 (none bound)", len(rep.Portals))
 	}
-	if rep.Identity.Controller != "ctrl-hq-1" {
-		t.Errorf("identity controller = %q, want ctrl-hq-1", rep.Identity.Controller)
+	if rep.Identity.Code != "ctrl-hq-1" {
+		t.Errorf("identity controller = %q, want ctrl-hq-1", rep.Identity.Code)
 	}
 
 	rec := serve(t, src, http.MethodGet, "/status")

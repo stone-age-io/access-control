@@ -3,10 +3,18 @@
 //
 // It is the shared contract between the publisher (accessd's mirror, which
 // writes these) and the consumer (the controller's PolicyStore, which parses
-// them). Cross-references are stored as stable codes (or the credential value /
-// cardholder id), never PocketBase ids, so keys and values stay human-readable
-// and self-contained.
+// them). Cross-references are stored as stable codes, never PocketBase ids, so
+// keys and values stay human-readable and self-contained. A field that names
+// another record says which kind: controller_code, area_codes (ADR 0013 rule 6 in
+// platform-docs).
 package policykv
+
+// Format numbers the shape of these records. A controller keeps policy on disk,
+// and the ESP32 board keeps it in flash. Read with other field names, a kept
+// record would lose fields without an error: a maglock would read as a strike. So
+// both store this number beside what they keep, and start empty when it differs.
+// Raise it with every change that an old record does not survive.
+const Format = 2
 
 // CredentialValuePattern is the character set a credential value may use, as a Go
 // regexp. A credential is stored at KV key "cred.<value>", so the value must keep
@@ -27,7 +35,7 @@ package policykv
 const CredentialValuePattern = `^[-/_=.a-zA-Z0-9]*[-/_=a-zA-Z0-9]$`
 
 // Key prefixes. One KV key per record: "<prefix><natural-key>", e.g.
-// "cred.CARD-001", "user.<pbid>", "portal.lobby-main".
+// "cred.CARD-001", "user.9KD-4PX", "portal.lobby-main".
 const (
 	PrefixLocation   = "location."
 	PrefixSched      = "sched."
@@ -51,8 +59,8 @@ type Location struct {
 	Code             string   `json:"code"`
 	Name             string   `json:"name"`
 	Timezone         string   `json:"timezone"`
-	FAISuppress      bool     `json:"faiSuppress"`
-	HolidayCalendars []string `json:"holidayCalendars,omitempty"`
+	FAISuppress      bool     `json:"fai_suppress"`
+	HolidayCalendars []string `json:"holiday_calendar_codes,omitempty"`
 }
 
 // Window is one recurring time window. Days are ISO weekdays (1=Mon..7=Sun);
@@ -68,7 +76,7 @@ type Window struct {
 type Schedule struct {
 	Code            string   `json:"code"`
 	Windows         []Window `json:"windows"`
-	ObserveHolidays bool     `json:"observeHolidays"`
+	ObserveHolidays bool     `json:"observe_holidays"`
 }
 
 // Holiday is one date on a holiday calendar (a location observes a set of these;
@@ -77,7 +85,7 @@ type Schedule struct {
 // matches that month/day every year (for fixed-date holidays like Dec 25). One KV
 // key per record, keyed by the PocketBase id (holidays carry no natural code).
 type Holiday struct {
-	Calendar  string `json:"calendar"`
+	Calendar  string `json:"calendar_code"`
 	Date      string `json:"date"`
 	Recurring bool   `json:"recurring"`
 }
@@ -97,28 +105,28 @@ type Portal struct {
 	Type            string `json:"type"`
 	Location        string `json:"location"`
 	Posture         string `json:"posture"`
-	PulseSeconds    int    `json:"pulseSeconds"`
-	AutoPosture     string `json:"autoPosture,omitempty"`  // scheduled posture while AutoSchedule is open
-	AutoSchedule    string `json:"autoSchedule,omitempty"` // schedule code gating AutoPosture
-	Controller      string `json:"controller,omitempty"`
-	LockRelay       int    `json:"lockRelay,omitempty"`
-	DpsInput        int    `json:"dpsInput,omitempty"`
-	RexInput        int    `json:"rexInput,omitempty"`
-	HeldOpenSeconds int    `json:"heldOpenSeconds,omitempty"`
-	ReaderAddress   int    `json:"readerAddress,omitempty"` // OSDP PD address (reader=="osdp")
+	PulseSeconds    int    `json:"pulse_seconds"`
+	AutoPosture     string `json:"auto_posture,omitempty"`       // scheduled posture while AutoSchedule is open
+	AutoSchedule    string `json:"auto_schedule_code,omitempty"` // schedule code gating AutoPosture
+	Controller      string `json:"controller_code,omitempty"`
+	LockRelay       int    `json:"lock_relay,omitempty"`
+	DpsInput        int    `json:"dps_input,omitempty"`
+	RexInput        int    `json:"rex_input,omitempty"`
+	HeldOpenSeconds int    `json:"held_open_seconds,omitempty"`
+	ReaderAddress   int    `json:"reader_address,omitempty"` // OSDP PD address (reader=="osdp")
 	// Per-install wiring sense (consumed only by the controller's hardware arming,
 	// never by policy.Decide). Empty = the common default for that input/lock.
-	DpsContact string `json:"dpsContact,omitempty"` // "" / "nc" (default) / "no" door-position contact
-	RexContact string `json:"rexContact,omitempty"` // "" / "no" (default) / "nc" request-to-exit contact
-	LockType   string `json:"lockType,omitempty"`   // "" / "strike" (default) / "maglock"
-	RexUnlock  bool   `json:"rexUnlock,omitempty"`  // REX press also pulses the lock, not just shunts the alarm
+	DpsContact string `json:"dps_contact,omitempty"` // "" / "nc" (default) / "no" door-position contact
+	RexContact string `json:"rex_contact,omitempty"` // "" / "no" (default) / "nc" request-to-exit contact
+	LockType   string `json:"lock_type,omitempty"`   // "" / "strike" (default) / "maglock"
+	RexUnlock  bool   `json:"rex_unlock,omitempty"`  // REX press also pulses the lock, not just shunts the alarm
 	// Area membership (intrusion-lite). Area is the code of the area this portal
 	// belongs to (empty = none); while that area is armed, a forced open escalates
 	// to an area intrusion alarm. DisarmOnGrant marks an entry door: a valid grant
 	// here durably disarms Area. Both are consumed only by the controller runtime
 	// (Area) and accessd's disarm sink (DisarmOnGrant), never by policy.Decide.
-	Area          string `json:"area,omitempty"`
-	DisarmOnGrant bool   `json:"disarmOnGrant,omitempty"`
+	Area          string `json:"area_code,omitempty"`
+	DisarmOnGrant bool   `json:"disarm_on_grant,omitempty"`
 }
 
 // DPSInvert / REXInvert / IsMaglock translate the operator's contact-type / lock-type
@@ -150,11 +158,11 @@ type Controller struct {
 type AuxInput struct {
 	Code       string `json:"code"`
 	Location   string `json:"location"`
-	Controller string `json:"controller,omitempty"`
-	InputIndex int    `json:"inputIndex,omitempty"`
-	Contact    string `json:"contact,omitempty"`   // "" / "no" (default) / "nc" contact sense
-	Area       string `json:"area,omitempty"`      // area code this input belongs to
-	PointType  string `json:"pointType,omitempty"` // "" / monitor (default) / intrusion / tamper_24h
+	Controller string `json:"controller_code,omitempty"`
+	InputIndex int    `json:"input_index,omitempty"`
+	Contact    string `json:"contact,omitempty"`    // "" / "no" (default) / "nc" contact sense
+	Area       string `json:"area_code,omitempty"`  // area code this input belongs to
+	PointType  string `json:"point_type,omitempty"` // "" / monitor (default) / intrusion / tamper_24h
 }
 
 // Area is an arm-state grouping (logical, single-location, possibly spanning
@@ -168,10 +176,10 @@ type Area struct {
 	Code         string `json:"code"`
 	Name         string `json:"name,omitempty"`
 	Location     string `json:"location"`
-	Arm          string `json:"arm,omitempty"`          // standing: "" (=disarmed) / disarmed / armed
-	ArmOverride  string `json:"armOverride,omitempty"`  // durable override: "" (none) / armed / disarmed
-	AutoArm      string `json:"autoArm,omitempty"`      // scheduled arm-state while AutoSchedule open
-	AutoSchedule string `json:"autoSchedule,omitempty"` // schedule code gating AutoArm
+	Arm          string `json:"arm,omitempty"`                // standing: "" (=disarmed) / disarmed / armed
+	ArmOverride  string `json:"arm_override,omitempty"`       // durable override: "" (none) / armed / disarmed
+	AutoArm      string `json:"auto_arm,omitempty"`           // scheduled arm-state while AutoSchedule open
+	AutoSchedule string `json:"auto_schedule_code,omitempty"` // schedule code gating AutoArm
 }
 
 // Invert reports whether the aux input's contact sense is inverted from the
@@ -184,9 +192,9 @@ func (a AuxInput) Invert() bool { return a.Contact == "nc" }
 type AuxOutput struct {
 	Code         string `json:"code"`
 	Location     string `json:"location"`
-	Controller   string `json:"controller,omitempty"`
-	RelayIndex   int    `json:"relayIndex,omitempty"`
-	PulseSeconds int    `json:"pulseSeconds,omitempty"`
+	Controller   string `json:"controller_code,omitempty"`
+	RelayIndex   int    `json:"relay_index,omitempty"`
+	PulseSeconds int    `json:"pulse_seconds,omitempty"`
 }
 
 // AccessGroup grants a set of targets — portals, areas, and aux outputs, each by
@@ -205,34 +213,34 @@ type AuxOutput struct {
 // arming a partition at the reader, which is an edge decision, needs no new wire.
 type AccessGroup struct {
 	Code       string   `json:"code"`
-	Portals    []string `json:"portals"`
-	Schedule   string   `json:"schedule"`
-	Areas      []string `json:"areas,omitempty"`
-	AuxOutputs []string `json:"auxOutputs,omitempty"`
-	AreaRights []string `json:"areaRights,omitempty"` // "arm" and/or "disarm"
+	Portals    []string `json:"portal_codes"`
+	Schedule   string   `json:"schedule_code"`
+	Areas      []string `json:"area_codes,omitempty"`
+	AuxOutputs []string `json:"aux_output_codes,omitempty"`
+	AreaRights []string `json:"area_rights,omitempty"` // "arm" and/or "disarm"
 }
 
 // Role bundles access groups (by code).
 type Role struct {
 	Code   string   `json:"code"`
-	Groups []string `json:"groups"`
+	Groups []string `json:"group_codes"`
 }
 
-// User (cardholder) references roles by code. Keyed in KV by PocketBase id.
+// User (cardholder) references roles by code. Keyed in KV by their own code.
 type User struct {
-	ID     string   `json:"id"`
+	Code   string   `json:"code"`
 	Status string   `json:"status"`
-	Roles  []string `json:"roles"`
+	Roles  []string `json:"role_codes"`
 }
 
-// Credential maps an opaque value to a cardholder (by id). ValidFrom/ValidUntil
+// Credential maps an opaque value to a cardholder (by code). ValidFrom/ValidUntil
 // are optional RFC 3339 activation/expiry bounds (empty = unbounded); the
 // controller parses them once on apply. A present-but-unparseable bound fails
 // closed (the credential denies).
 type Credential struct {
 	Value      string `json:"value"`
-	User       string `json:"user"`
+	UserCode   string `json:"user_code"`
 	Status     string `json:"status"`
-	ValidFrom  string `json:"validFrom,omitempty"`
-	ValidUntil string `json:"validUntil,omitempty"`
+	ValidFrom  string `json:"valid_from,omitempty"`
+	ValidUntil string `json:"valid_until,omitempty"`
 }

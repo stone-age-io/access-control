@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
+import { fieldErrors } from '@/utils/fieldErrors'
 import { pb } from '@/utils/pb'
 import { useToast } from '@/composables/useToast'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
@@ -151,7 +152,8 @@ async function handleSubmit() {
       router.push(form.value.user ? `/cardholders/${form.value.user}` : `/credentials/${created.id}`)
     }
   } catch (err: any) {
-    toast.error(err?.message || 'Failed to save credential')
+    errors.value = fieldErrors(err) // a value that is taken, or that is the holder's own code
+    toast.error(Object.values(errors.value)[0] || err?.message || 'Failed to save credential')
   } finally {
     loading.value = false
   }

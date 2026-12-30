@@ -16,11 +16,11 @@ func areaSite(t *testing.T, armed bool) *Model {
 	}
 	for _, r := range [][2]string{
 		{"area.zone", `{"code":"zone","location":"hq","arm":"` + arm + `"}`},
-		{"auxin.pir", `{"code":"pir","location":"hq","controller":"c","area":"zone","pointType":"intrusion"}`},
-		{"auxin.lid", `{"code":"lid","location":"hq","controller":"c","area":"zone","pointType":"tamper_24h"}`},
-		{"auxin.mon", `{"code":"mon","location":"hq","controller":"c","area":"zone","pointType":"monitor"}`},
-		{"auxin.facp", `{"code":"facp","location":"hq","controller":"c","pointType":"fire"}`},
-		{"portal.front", `{"code":"front","type":"door","location":"hq","posture":"secure","pulseSeconds":5,"controller":"c","area":"zone"}`},
+		{"auxin.pir", `{"code":"pir","location":"hq","controller_code":"c","area_code":"zone","point_type":"intrusion"}`},
+		{"auxin.lid", `{"code":"lid","location":"hq","controller_code":"c","area_code":"zone","point_type":"tamper_24h"}`},
+		{"auxin.mon", `{"code":"mon","location":"hq","controller_code":"c","area_code":"zone","point_type":"monitor"}`},
+		{"auxin.facp", `{"code":"facp","location":"hq","controller_code":"c","point_type":"fire"}`},
+		{"portal.front", `{"code":"front","type":"door","location":"hq","posture":"secure","pulse_seconds":5,"controller_code":"c","area_code":"zone"}`},
 	} {
 		if ok, err := m.Apply(r[0], []byte(r[1])); !ok || err != nil {
 			t.Fatalf("Apply(%s) = %v, %v", r[0], ok, err)
@@ -109,7 +109,7 @@ func TestSuppressed(t *testing.T) {
 	if a.Suppressed(m, "hq", AlarmForced) {
 		t.Error("suppressed at a location that has not opted in")
 	}
-	m.Apply("location.hq", []byte(`{"code":"hq","timezone":"UTC","faiSuppress":true}`))
+	m.Apply("location.hq", []byte(`{"code":"hq","timezone":"UTC","fai_suppress":true}`))
 	if !a.Suppressed(m, "hq", AlarmForced) || !a.Suppressed(m, "hq", AlarmIntrusion) {
 		t.Error("not suppressed during fire at an opted-in location")
 	}

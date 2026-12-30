@@ -21,7 +21,7 @@ func TestSnapshotCapturesDecisions(t *testing.T) {
 	if len(snap.Decisions) != 2 {
 		t.Fatalf("decisions = %d, want 2", len(snap.Decisions))
 	}
-	if d := snap.Decisions[0]; !d.Allow || d.Cred != "CARD-001" || d.Reason != policy.ReasonAllowGrant || d.User != "alice" {
+	if d := snap.Decisions[0]; !d.Allow || d.Cred != "CARD-001" || d.Reason != policy.ReasonAllowGrant || d.UserCode != "alice" {
 		t.Errorf("decision[0] = %+v, want allow CARD-001 alice allow_grant", d)
 	}
 	if d := snap.Decisions[1]; d.Allow || d.Cred != "NOPE" || d.Reason != policy.ReasonDenyUnknownCredential {
@@ -59,7 +59,7 @@ func TestSnapshotDoorAndAlarm(t *testing.T) {
 	if got := snap.Portals["lobby-main"].Door; got != statuskv.DoorOpen {
 		t.Errorf("door = %q, want open", got)
 	}
-	if len(snap.Alarms) != 1 || snap.Alarms[0].Kind != AlarmForced || snap.Alarms[0].Portal != "lobby-main" {
+	if len(snap.Alarms) != 1 || snap.Alarms[0].Kind != AlarmForced || snap.Alarms[0].Thing != "lobby-main" {
 		t.Errorf("alarms = %+v, want one forced for lobby-main", snap.Alarms)
 	}
 }

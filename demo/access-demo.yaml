@@ -13,10 +13,10 @@
 #   all three demo sites (hq / dc / east-office) regardless.
 #
 # WIRE CONTRACT (docs/protocol.md)
-#   tap   : acc.{loc}.evt.{type}.{thing}.tap   {"user","allow","reason","ts","source"}
+#   tap   : acc.{loc}.evt.{type}.{thing}.tap   {"user_code","allow","reason","ts","source"}
 #   state : acc.{loc}.evt.{type}.{thing}.state {"posture","reason","ts"}
 #   alarm : acc.{loc}.evt.{type}.{thing}.alarm {"type","ts"}   (type: forced|held|held_clear|intrusion)
-#   area  : acc.{loc}.evt.area.{areacode}.alarm {"type":"intrusion","point","ts"}
+#   area  : acc.{loc}.evt.area.{areacode}.alarm {"type":"intrusion","point_code","ts"}
 #   fire  : acc.{loc}.evt.fire                 {"active":bool}
 #   {loc}/{type}/{thing} are record CODES (e.g. hq, door, lobby-main), not ids.
 #   `ts` is RFC3339 UTC; reason codes are the stable strings policy.Decide emits.
@@ -44,7 +44,7 @@
 #     at a known rate; speeding them up trades that for volume, and alarms
 #     accumulate unacknowledged besides.
 #   - These are EVENTS, so they carry no credential value: the tap event names
-#     the cardholder by `user` only (docs/protocol.md). demo/rules/northwind-access.yaml
+#     the cardholder by `user_code` only (docs/protocol.md). demo/rules/northwind-access.yaml
 #     randomises credentials because it publishes TAPS (`{"cred": ...}`) and lets
 #     the controller resolve the holder.
 #   - Alarms project as unacknowledged and ACCUMULATE until an operator acks them
@@ -53,8 +53,8 @@
 #   - We deliberately do NOT publish allow-taps at `dc-main-entrance` (it is
 #     disarm_on_grant): a real grant there would trip accessd's entry-disarm sink
 #     and disarm the DC Warehouse area, spoiling the "armed area" part of the demo.
-#   - `user` is set to a friendly name for display; real controllers emit the
-#     cardholder id here.
+#   - `user_code` is the code demo/seed.ps1 gives each person. The console shows their
+#     name from it, as it does for a real controller's event.
 #   - To exercise the REAL decision pipeline instead of injecting events, change a
 #     tap rule's subject from `...evt.tap` to `...tap` and its payload to
 #     `{"cred":"CARD-001"}`, set publish.mode: core (taps are not stream-captured),
@@ -72,7 +72,7 @@
   action:
     nats:
       subject: "acc.hq.evt.door.lobby-main.tap"
-      payload: '{"user":"Alice Example","allow":true,"reason":"allow_grant","ts":"{@timestamp.iso}","source":"nats"}'
+      payload: '{"user_code":"alice","allow":true,"reason":"allow_grant","ts":"{@timestamp.iso}","source":"nats"}'
 
 # HQ — Public Lobby (auto-unlocked during office hours → posture allow)
 - trigger:
@@ -82,7 +82,7 @@
   action:
     nats:
       subject: "acc.hq.evt.door.lobby-public.tap"
-      payload: '{"user":"Emily Rodriguez","allow":true,"reason":"allow_posture_unlocked","ts":"{@timestamp.iso}","source":"nats"}'
+      payload: '{"user_code":"EMP-1005","allow":true,"reason":"allow_posture_unlocked","ts":"{@timestamp.iso}","source":"nats"}'
 
 # East Coast Office — Lobby, weekday business hours (Eastern)
 - trigger:
@@ -92,7 +92,7 @@
   action:
     nats:
       subject: "acc.east-office.evt.door.east-lobby.tap"
-      payload: '{"user":"Sarah Chen","allow":true,"reason":"allow_grant","ts":"{@timestamp.iso}","source":"nats"}'
+      payload: '{"user_code":"EMP-1001","allow":true,"reason":"allow_grant","ts":"{@timestamp.iso}","source":"nats"}'
 
 # Distribution Center — pedestrian turnstile, extended hours Mon–Sat (Central)
 - trigger:
@@ -102,7 +102,7 @@
   action:
     nats:
       subject: "acc.dc.evt.turnstile.dc-turnstile.tap"
-      payload: '{"user":"James Wilson","allow":true,"reason":"allow_grant","ts":"{@timestamp.iso}","source":"nats"}'
+      payload: '{"user_code":"EMP-1006","allow":true,"reason":"allow_grant","ts":"{@timestamp.iso}","source":"nats"}'
 
 # Security patrol — HQ Server Room, 24/7 (security role has all-doors access)
 - trigger:
@@ -111,7 +111,7 @@
   action:
     nats:
       subject: "acc.hq.evt.door.hq-server-room.tap"
-      payload: '{"user":"Marcus Johnson","allow":true,"reason":"allow_grant","ts":"{@timestamp.iso}","source":"nats"}'
+      payload: '{"user_code":"EMP-1002","allow":true,"reason":"allow_grant","ts":"{@timestamp.iso}","source":"nats"}'
 
 # Visitor pass at the East lobby, business hours (Eastern). The credential value is the
 # seeded live visitor pass — the one a visitor's QR actually carries, since a visitor
@@ -123,7 +123,7 @@
   action:
     nats:
       subject: "acc.east-office.evt.door.east-lobby.tap"
-      payload: '{"user":"Dana Whitfield","allow":true,"reason":"allow_grant","ts":"{@timestamp.iso}","source":"nats"}'
+      payload: '{"user_code":"dana","allow":true,"reason":"allow_grant","ts":"{@timestamp.iso}","source":"nats"}'
 
 # -----------------------------------------------------------------------------
 # DENY taps — the security-interesting traffic
@@ -136,7 +136,7 @@
   action:
     nats:
       subject: "acc.east-office.evt.door.east-server-room.tap"
-      payload: '{"user":"Olivia Martinez","allow":false,"reason":"deny_no_access","ts":"{@timestamp.iso}","source":"nats"}'
+      payload: '{"user_code":"EMP-1007","allow":false,"reason":"deny_no_access","ts":"{@timestamp.iso}","source":"nats"}'
 
 # Unknown card presented at the DC turnstile
 - trigger:
@@ -145,7 +145,7 @@
   action:
     nats:
       subject: "acc.dc.evt.turnstile.dc-turnstile.tap"
-      payload: '{"user":"","allow":false,"reason":"deny_unknown_credential","ts":"{@timestamp.iso}","source":"nats"}'
+      payload: '{"allow":false,"reason":"deny_unknown_credential","ts":"{@timestamp.iso}","source":"nats"}'
 
 # Cleaning contractor outside their Tue/Thu window
 - trigger:
@@ -154,7 +154,7 @@
   action:
     nats:
       subject: "acc.hq.evt.door.lobby-main.tap"
-      payload: '{"user":"Night Owl Cleaning","allow":false,"reason":"deny_schedule_closed","ts":"{@timestamp.iso}","source":"nats"}'
+      payload: '{"user_code":"VND-2001","allow":false,"reason":"deny_schedule_closed","ts":"{@timestamp.iso}","source":"nats"}'
 
 # Expired visitor pass presented at the East lobby. The edge enforces the credential's
 # valid_until itself, offline included, so this denies whether or not the housekeeping
@@ -165,7 +165,7 @@
   action:
     nats:
       subject: "acc.east-office.evt.door.east-lobby.tap"
-      payload: '{"user":"Ibrahim Osei","allow":false,"reason":"deny_expired","ts":"{@timestamp.iso}","source":"nats"}'
+      payload: '{"user_code":"ibrahim","allow":false,"reason":"deny_expired","ts":"{@timestamp.iso}","source":"nats"}'
 
 # Suspended cardholder badges at the HQ lobby. deny_revoked is correct and not a typo:
 # policy.Decide emits it for a suspended CARDHOLDER as well as a revoked credential
@@ -176,7 +176,7 @@
   action:
     nats:
       subject: "acc.hq.evt.door.lobby-main.tap"
-      payload: '{"user":"Tom Burns","allow":false,"reason":"deny_revoked","ts":"{@timestamp.iso}","source":"nats"}'
+      payload: '{"user_code":"EMP-1012","allow":false,"reason":"deny_revoked","ts":"{@timestamp.iso}","source":"nats"}'
 
 # -----------------------------------------------------------------------------
 # STATE — scheduled posture transitions (East lobby auto-unlock)
@@ -232,7 +232,7 @@
   action:
     nats:
       subject: "acc.dc.evt.area.dc-warehouse.alarm"
-      payload: '{"type":"intrusion","point":"dc-motion-1","ts":"{@timestamp.iso}"}'
+      payload: '{"type":"intrusion","point_code":"dc-motion-1","ts":"{@timestamp.iso}"}'
 
 # -----------------------------------------------------------------------------
 # FIRE — weekly drill (also flips the location's fire-suppression state). Rare on

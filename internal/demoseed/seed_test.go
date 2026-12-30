@@ -9,6 +9,7 @@ import (
 	"ganigeorgiev.com/pocketbase/pocketbase/tests"
 
 	"github.com/stone-age-io/access-control/internal/demoseed"
+	"github.com/stone-age-io/access-control/internal/people"
 	"github.com/stone-age-io/access-control/internal/policy"
 
 	// Side-effect import registers the schema + fixture migrations so the test
@@ -31,6 +32,7 @@ func seedOnce(t *testing.T) core.App {
 		t.Fatalf("NewTestApp: %v", err)
 	}
 	t.Cleanup(app.Cleanup)
+	people.Register(app)
 	if _, err := demoseed.Run(app, demoseed.Options{Events: testEvents, Now: testNow}); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
@@ -623,6 +625,7 @@ func TestSeedingTwiceChangesNothing(t *testing.T) {
 		t.Fatalf("NewTestApp: %v", err)
 	}
 	t.Cleanup(app.Cleanup)
+	people.Register(app)
 
 	if _, err := demoseed.Run(app, demoseed.Options{Events: testEvents, Now: testNow}); err != nil {
 		t.Fatalf("first run: %v", err)

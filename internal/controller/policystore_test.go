@@ -28,14 +28,14 @@ func seededUnsynced(t *testing.T) *PolicyStore {
 	t.Helper()
 	s := NewPolicyStore(nil, logger.NewNopLogger(), nil)
 	records := []struct{ key, val string }{
-		{"location.hq", `{"code":"hq","timezone":"America/New_York","faiSuppress":true}`},
+		{"location.hq", `{"code":"hq","timezone":"America/New_York","fai_suppress":true}`},
 		{"sched.business-hours", `{"code":"business-hours","windows":[{"days":[1,2,3,4,5],"start":"08:00","end":"17:00"}]}`},
 		{"controller.ctrl-hq-1", `{"code":"ctrl-hq-1","name":"HQ Controller 1","location":"hq","model":"kincony-server-mini"}`},
-		{"portal.lobby-main", `{"code":"lobby-main","type":"door","location":"hq","posture":"secure","pulseSeconds":5,"controller":"ctrl-hq-1","lockRelay":1,"dpsInput":1,"rexInput":2,"heldOpenSeconds":30}`},
-		{"group.lobby-group", `{"code":"lobby-group","portals":["lobby-main"],"schedule":"business-hours"}`},
-		{"role.staff", `{"code":"staff","groups":["lobby-group"]}`},
-		{"user.alice", `{"id":"alice","status":"active","roles":["staff"]}`},
-		{"cred.CARD-001", `{"value":"CARD-001","user":"alice","status":"active"}`},
+		{"portal.lobby-main", `{"code":"lobby-main","type":"door","location":"hq","posture":"secure","pulse_seconds":5,"controller_code":"ctrl-hq-1","lock_relay":1,"dps_input":1,"rex_input":2,"held_open_seconds":30}`},
+		{"group.lobby-group", `{"code":"lobby-group","portal_codes":["lobby-main"],"schedule_code":"business-hours"}`},
+		{"role.staff", `{"code":"staff","group_codes":["lobby-group"]}`},
+		{"user.alice", `{"code":"alice","status":"active","role_codes":["staff"]}`},
+		{"cred.CARD-001", `{"value":"CARD-001","user_code":"alice","status":"active"}`},
 	}
 	for _, r := range records {
 		s.apply(r.key, []byte(r.val))
@@ -58,7 +58,7 @@ func TestStoreDecideGrant(t *testing.T) {
 	s := seeded(t)
 	// Mon 2026-01-05 09:00 NY — in business hours.
 	d := s.Decide(policy.PostureSecure, "CARD-001", "lobby-main", ny(t, 2026, 1, 5, 9, 0))
-	if !d.Allow || d.Reason != policy.ReasonAllowGrant || d.User != "alice" || d.Pulse != 5 {
+	if !d.Allow || d.Reason != policy.ReasonAllowGrant || d.UserCode != "alice" || d.Pulse != 5 {
 		t.Errorf("decision = %+v, want allow_grant alice pulse=5", d)
 	}
 }
@@ -111,7 +111,7 @@ func TestStoreSuspendUpdate(t *testing.T) {
 	s := seeded(t)
 	at := ny(t, 2026, 1, 5, 9, 0)
 
-	s.apply("user.alice", []byte(`{"id":"alice","status":"suspended","roles":["staff"]}`))
+	s.apply("user.alice", []byte(`{"code":"alice","status":"suspended","role_codes":["staff"]}`))
 	if d := s.Decide(policy.PostureSecure, "CARD-001", "lobby-main", at); d.Allow || d.Reason != policy.ReasonDenyRevoked {
 		t.Errorf("after suspend: decision = %+v, want deny_revoked", d)
 	}
@@ -124,19 +124,19 @@ func TestStoreCredentialValidity(t *testing.T) {
 	at := ny(t, 2026, 1, 5, 9, 0) // Mon in-hours
 
 	// Not yet valid: activates in February.
-	s.apply("cred.CARD-001", []byte(`{"value":"CARD-001","user":"alice","status":"active","validFrom":"2026-02-01T00:00:00Z"}`))
+	s.apply("cred.CARD-001", []byte(`{"value":"CARD-001","user_code":"alice","status":"active","valid_from":"2026-02-01T00:00:00Z"}`))
 	if d := s.Decide(policy.PostureSecure, "CARD-001", "lobby-main", at); d.Allow || d.Reason != policy.ReasonDenyNotYetValid {
 		t.Errorf("not-yet-valid: decision = %+v, want deny_not_yet_valid", d)
 	}
 
 	// Expired last year.
-	s.apply("cred.CARD-001", []byte(`{"value":"CARD-001","user":"alice","status":"active","validUntil":"2025-12-31T23:59:00Z"}`))
+	s.apply("cred.CARD-001", []byte(`{"value":"CARD-001","user_code":"alice","status":"active","valid_until":"2025-12-31T23:59:00Z"}`))
 	if d := s.Decide(policy.PostureSecure, "CARD-001", "lobby-main", at); d.Allow || d.Reason != policy.ReasonDenyExpired {
 		t.Errorf("expired: decision = %+v, want deny_expired", d)
 	}
 
 	// Within an explicit window grants again.
-	s.apply("cred.CARD-001", []byte(`{"value":"CARD-001","user":"alice","status":"active","validFrom":"2026-01-01T00:00:00Z","validUntil":"2026-12-31T23:59:00Z"}`))
+	s.apply("cred.CARD-001", []byte(`{"value":"CARD-001","user_code":"alice","status":"active","valid_from":"2026-01-01T00:00:00Z","valid_until":"2026-12-31T23:59:00Z"}`))
 	if d := s.Decide(policy.PostureSecure, "CARD-001", "lobby-main", at); !d.Allow || d.Reason != policy.ReasonAllowGrant {
 		t.Errorf("within validity: decision = %+v, want allow_grant", d)
 	}
@@ -153,7 +153,7 @@ func TestStoreCredentialBadValidityFailsClosed(t *testing.T) {
 		t.Fatalf("precondition: expected allow, got %+v", d)
 	}
 	// Re-apply with a garbage valid_until: the credential is dropped (fail closed).
-	s.apply("cred.CARD-001", []byte(`{"value":"CARD-001","user":"alice","status":"active","validUntil":"not-a-date"}`))
+	s.apply("cred.CARD-001", []byte(`{"value":"CARD-001","user_code":"alice","status":"active","valid_until":"not-a-date"}`))
 	if d := s.Decide(policy.PostureSecure, "CARD-001", "lobby-main", at); d.Allow || d.Reason != policy.ReasonDenyUnknownCredential {
 		t.Errorf("bad validity: decision = %+v, want deny_unknown_credential (dropped)", d)
 	}
@@ -167,21 +167,21 @@ func TestStoreHolidays(t *testing.T) {
 	mon := ny(t, 2026, 1, 5, 9, 0) // Mon in business hours
 
 	// hq observes the "us" holiday calendar (re-apply the seeded location with the link).
-	s.apply("location.hq", []byte(`{"code":"hq","timezone":"America/New_York","faiSuppress":true,"holidayCalendars":["us"]}`))
+	s.apply("location.hq", []byte(`{"code":"hq","timezone":"America/New_York","fai_suppress":true,"holiday_calendar_codes":["us"]}`))
 	// Make business-hours observe holidays (the seeded schedule omits the flag).
-	s.apply("sched.business-hours", []byte(`{"code":"business-hours","windows":[{"days":[1,2,3,4,5],"start":"08:00","end":"17:00"}],"observeHolidays":true}`))
+	s.apply("sched.business-hours", []byte(`{"code":"business-hours","windows":[{"days":[1,2,3,4,5],"start":"08:00","end":"17:00"}],"observe_holidays":true}`))
 	if d := s.Decide(policy.PostureSecure, "CARD-001", "lobby-main", mon); !d.Allow {
 		t.Fatalf("precondition: expected allow before holiday, got %+v", d)
 	}
 
 	// A holiday on that Monday in the "us" calendar: the grant now denies (closed).
-	s.apply("holiday.h1", []byte(`{"calendar":"us","date":"2026-01-05","recurring":false}`))
+	s.apply("holiday.h1", []byte(`{"calendar_code":"us","date":"2026-01-05","recurring":false}`))
 	if d := s.Decide(policy.PostureSecure, "CARD-001", "lobby-main", mon); d.Allow || d.Reason != policy.ReasonDenyScheduleClosed {
 		t.Errorf("on holiday: decision = %+v, want deny_schedule_closed", d)
 	}
 
 	// A holiday on a calendar hq does NOT observe must not affect it.
-	s.apply("holiday.h2", []byte(`{"calendar":"emea","date":"2026-01-05","recurring":false}`))
+	s.apply("holiday.h2", []byte(`{"calendar_code":"emea","date":"2026-01-05","recurring":false}`))
 	s.remove("holiday.h1")
 	if d := s.Decide(policy.PostureSecure, "CARD-001", "lobby-main", mon); !d.Allow {
 		t.Errorf("after removing the observed holiday: decision = %+v, want allow", d)
@@ -190,11 +190,11 @@ func TestStoreHolidays(t *testing.T) {
 	// Re-add h1 to the "us" calendar, then drop hq's calendar link: the holiday
 	// still exists but is no longer observed here, so the day re-opens. Proves the
 	// join keys off the location's calendar membership, not the holiday alone.
-	s.apply("holiday.h1", []byte(`{"calendar":"us","date":"2026-01-05","recurring":false}`))
+	s.apply("holiday.h1", []byte(`{"calendar_code":"us","date":"2026-01-05","recurring":false}`))
 	if d := s.Decide(policy.PostureSecure, "CARD-001", "lobby-main", mon); d.Allow {
 		t.Fatalf("precondition: expected deny with us calendar observed, got %+v", d)
 	}
-	s.apply("location.hq", []byte(`{"code":"hq","timezone":"America/New_York","faiSuppress":true}`))
+	s.apply("location.hq", []byte(`{"code":"hq","timezone":"America/New_York","fai_suppress":true}`))
 	if d := s.Decide(policy.PostureSecure, "CARD-001", "lobby-main", mon); !d.Allow {
 		t.Errorf("after unlinking the calendar: decision = %+v, want allow", d)
 	}
@@ -236,7 +236,7 @@ func TestStoreApplyFailSafe(t *testing.T) {
 	// A bad timezone falls back to UTC rather than dropping the location:
 	// 09:00 UTC Monday is 04:00 in New York (out of hours), so a grant at that
 	// instant proves the schedule now evaluates in UTC.
-	s.apply("location.hq", []byte(`{"code":"hq","timezone":"Nope/Nowhere","faiSuppress":true}`))
+	s.apply("location.hq", []byte(`{"code":"hq","timezone":"Nope/Nowhere","fai_suppress":true}`))
 	utc9 := time.Date(2026, 1, 5, 9, 0, 0, 0, time.UTC)
 	if d := s.Decide(policy.PostureSecure, "CARD-001", "lobby-main", utc9); !d.Allow || d.Reason != policy.ReasonAllowGrant {
 		t.Errorf("bad timezone: decision = %+v, want allow_grant (UTC fallback)", d)
@@ -285,7 +285,7 @@ func TestStorePortalsForController(t *testing.T) {
 	}
 
 	// Reassign lobby-main to another controller: it leaves ctrl-hq-1's set.
-	s.apply("portal.lobby-main", []byte(`{"code":"lobby-main","type":"door","location":"hq","controller":"ctrl-hq-2"}`))
+	s.apply("portal.lobby-main", []byte(`{"code":"lobby-main","type":"door","location":"hq","controller_code":"ctrl-hq-2"}`))
 	if n := len(s.PortalsForController("ctrl-hq-1")); n != 0 {
 		t.Errorf("after reassignment, PortalsForController(ctrl-hq-1) returned %d, want 0", n)
 	}

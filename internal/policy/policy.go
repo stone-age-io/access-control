@@ -109,7 +109,7 @@ const (
 type Policy struct {
 	Schedules map[string]Schedule    // schedule code -> schedule
 	Portals   map[string]Portal      // portal code -> portal
-	Users     map[string]User        // user id -> user
+	Users     map[string]User        // user code -> user
 	Roles     map[string]Role        // role code -> role
 	Groups    map[string]AccessGroup // access-group code -> group
 	Creds     map[string]Credential  // credential value -> credential (the tap lookup)
@@ -177,7 +177,7 @@ type Portal struct {
 
 // User is an identity that holds credentials and roles.
 type User struct {
-	ID     string
+	Code   string
 	Status string
 	Roles  []string // role codes
 }
@@ -194,7 +194,7 @@ type Role struct {
 // other two.
 //
 // CanArm/CanDisarm are the two arm rights over Areas, flattened from the wire's
-// `areaRights` list at build time so the decision path does no slice scanning.
+// `area_rights` list at build time so the decision path does no slice scanning.
 // Both false means the group grants no arm action at all, even when Areas is
 // non-empty — see DecideArea and ReasonDenyNoAreaRight.
 type AccessGroup struct {
@@ -228,7 +228,7 @@ type Output struct {
 // path. A presentation outside the bounds denies.
 type Credential struct {
 	Value      string
-	User       string
+	UserCode   string
 	Status     string
 	ValidFrom  time.Time
 	ValidUntil time.Time
@@ -236,8 +236,8 @@ type Credential struct {
 
 // Decision is the result of evaluating a credential presentation.
 type Decision struct {
-	Allow  bool
-	Reason string
-	User   string // resolved user id when known, otherwise ""
-	Pulse  int    // seconds to energize the strike when Allow
+	Allow    bool
+	Reason   string
+	UserCode string // resolved user code when known, otherwise ""
+	Pulse    int    // seconds to energize the strike when Allow
 }

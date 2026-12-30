@@ -430,9 +430,10 @@
 # pulse length.
 #
 # `seconds` is a `{@random.int(...)}` because a human holding a button does not
-# hold it for exactly five seconds every time. `actor` and `reason` are not
-# randomised: they are an audit record, and inventing a plausible-looking reason
-# string is the one kind of fiction an audit trail must not contain.
+# hold it for exactly five seconds every time. `reason` is not
+# randomised: it is an audit record, and inventing a plausible-looking reason
+# string is the one kind of fiction an audit trail must not contain. There is no
+# `actor`: it is the record id of an operator, and a rule is not one.
 # -----------------------------------------------------------------------------
 
 # Reception buzzing someone into the office server room.
@@ -444,7 +445,7 @@
     nats:
       subject: "acc.KC-OFFICE.cmd.door.kc-office-server.grant"
       mode: core
-      payload: '{"seconds":{@random.int(4,8)},"actor":"demo-operator","reason":"escorted delivery"}'
+      payload: '{"seconds":{@random.int(4,8)},"reason":"escorted delivery"}'
 
 # The office gate strike, driven as an AUX OUTPUT rather than a portal. An aux
 # output is a relay with no reader, no door contact and no decision — the type
@@ -459,7 +460,7 @@
     nats:
       subject: "acc.KC-OFFICE.cmd.auxout.kc-office-gate.output"
       mode: core
-      payload: '{"action":"pulse","seconds":{@random.int(4,7)},"actor":"demo-operator","reason":"visitor at the gate"}'
+      payload: '{"action":"pulse","seconds":{@random.int(4,7)},"reason":"visitor at the gate"}'
 
 # ---- The other two seeded aux outputs, which nothing in this file used to
 # drive. ag-nw-relays targets three of them and only one was ever pulsed, which
@@ -474,7 +475,7 @@
     nats:
       subject: "acc.KC-DC1.cmd.auxout.kc-dc1-dock-horn.output"
       mode: core
-      payload: '{"action":"pulse","seconds":{@random.int(2,4)},"actor":"demo-scheduler","reason":"trailer cleared to depart"}'
+      payload: '{"action":"pulse","seconds":{@random.int(2,4)},"reason":"trailer cleared to depart"}'
 
 # The Springfield siren, on the weekly test rather than on an incident. A siren
 # that sounds on a demo loop teaches everyone watching to ignore a siren.
@@ -486,7 +487,7 @@
     nats:
       subject: "acc.SGF-XD2.cmd.auxout.sgf-xd2-siren.output"
       mode: core
-      payload: '{"action":"pulse","seconds":3,"actor":"demo-scheduler","reason":"weekly siren test"}'
+      payload: '{"action":"pulse","seconds":3,"reason":"weekly siren test"}'
 
 # Yard lighting on at dusk, off at dawn — a HELD output rather than a pulse.
 - trigger:
@@ -497,7 +498,7 @@
     nats:
       subject: "acc.KC-DC1.cmd.auxout.kc-dc1-yard-lights.output"
       mode: core
-      payload: '{"action":"on","actor":"demo-scheduler","reason":"dusk"}'
+      payload: '{"action":"on","reason":"dusk"}'
 
 - trigger:
     schedule:
@@ -507,7 +508,7 @@
     nats:
       subject: "acc.KC-DC1.cmd.auxout.kc-dc1-yard-lights.output"
       mode: core
-      payload: '{"action":"off","actor":"demo-scheduler","reason":"dawn"}'
+      payload: '{"action":"off","reason":"dawn"}'
 
 # -----------------------------------------------------------------------------
 # POSTURE — a lockdown, and the fact that nothing reverts it on its own
@@ -532,7 +533,7 @@
     nats:
       subject: "acc.KC-DC1.cmd.gate.kc-dc1-yard.posture"
       mode: core
-      payload: '{"posture":"lockdown","actor":"demo-scheduler","reason":"yard closed"}'
+      payload: '{"posture":"lockdown","reason":"yard closed"}'
 
 # `clear` reverts to the EFFECTIVE posture from policy — the scheduled one if its
 # window is open, otherwise the standing one. Not "secure": hard-coding the value
@@ -545,7 +546,7 @@
     nats:
       subject: "acc.KC-DC1.cmd.gate.kc-dc1-yard.posture"
       mode: core
-      payload: '{"posture":"clear","actor":"demo-scheduler","reason":"yard open"}'
+      payload: '{"posture":"clear","reason":"yard open"}'
 
 # -----------------------------------------------------------------------------
 # ALARMS — injected, because mock hardware has no door to force
@@ -621,7 +622,7 @@
     nats:
       subject: "acc.KC-DC1.evt.area.kc-dc1-warehouse.alarm"
       mode: jetstream
-      payload: '{"type":"intrusion","point":"kc-dc1-motion-1","ts":"{@timestamp.iso}"}'
+      payload: '{"type":"intrusion","point_code":"kc-dc1-motion-1","ts":"{@timestamp.iso}"}'
 
 # ---- The other two armed areas, which nothing used to trip.
 #
@@ -641,7 +642,7 @@
     nats:
       subject: "acc.SGF-XD2.evt.area.sgf-xd2-dock.alarm"
       mode: jetstream
-      payload: '{"type":"intrusion","point":"sgf-xd2-motion","ts":"{@timestamp.iso}"}'
+      payload: '{"type":"intrusion","point_code":"sgf-xd2-motion","ts":"{@timestamp.iso}"}'
 
 - trigger:
     schedule:
@@ -651,7 +652,7 @@
     nats:
       subject: "acc.KC-OFFICE.evt.area.kc-office-suite.alarm"
       mode: jetstream
-      payload: '{"type":"intrusion","point":"kc-office-motion","ts":"{@timestamp.iso}"}'
+      payload: '{"type":"intrusion","point_code":"kc-office-motion","ts":"{@timestamp.iso}"}'
 
 # -----------------------------------------------------------------------------
 # FIRE DRILL — asserted AND cleared

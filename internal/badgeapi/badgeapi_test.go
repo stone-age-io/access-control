@@ -9,6 +9,7 @@ import (
 	"ganigeorgiev.com/pocketbase/pocketbase/tools/types"
 
 	// Side-effect import registers the schema + fixture migrations.
+	"github.com/stone-age-io/access-control/internal/people"
 	_ "github.com/stone-age-io/access-control/pbmigrations"
 )
 
@@ -74,6 +75,7 @@ func newApp(t *testing.T) *tests.TestApp {
 		t.Fatalf("NewTestApp: %v", err)
 	}
 	t.Cleanup(app.Cleanup)
+	people.Register(app)
 	return app
 }
 

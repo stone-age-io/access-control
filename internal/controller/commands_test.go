@@ -108,7 +108,7 @@ func TestCommandGrantRefusedAfterLockdownCommand(t *testing.T) {
 	})
 	h.onGrant(&nats.Msg{
 		Subject: "acc.hq.cmd.door.lobby-main.grant",
-		Data:    []byte(`{"seconds":0,"actor":"badge:holder","reason":"remote_unlock","source":"badge"}`),
+		Data:    []byte(`{"seconds":0,"user_code":"holder","reason":"remote_unlock","source":"badge"}`),
 	})
 
 	if got := refs.lock.Pulses(); len(got) != 0 {

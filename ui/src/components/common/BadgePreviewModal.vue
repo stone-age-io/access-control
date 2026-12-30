@@ -37,7 +37,7 @@ import type { BadgePreview } from '@/types/badge'
  *
  * The server mints no session, so `readonly` on the Access panel is not a restriction being
  * enforced here — there is simply nothing to act with. That was the deliberate choice over
- * a real impersonation token: badge actions stamp the CARDHOLDER as actor, so an operator
+ * a real impersonation token: badge actions name the CARDHOLDER, so an operator
  * driving a borrowed badge session would write audit rows indistinguishable from the
  * holder's own, and "did this visitor open the loading bay, or someone checking on them?"
  * would stop being answerable from the log.

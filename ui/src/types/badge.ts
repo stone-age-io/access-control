@@ -242,7 +242,7 @@ export interface RevokeVisitorResponse {
  * `live` are byte-for-byte the holder's own payloads — the server reuses the same builders
  * — so a preview that differs from their screen is a bug, not a rendering choice.
  *
- * It mints no session and actuates nothing: badge actions stamp the CARDHOLDER as actor,
+ * It mints no session and actuates nothing: badge actions name the CARDHOLDER,
  * so an operator acting through a borrowed badge session would write rows indistinguishable
  * from the holder's own. An operator who needs a door opened uses the command routes, where
  * it is audited under their own `command` capability.

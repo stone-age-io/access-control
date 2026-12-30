@@ -27,8 +27,8 @@ func withSnapshot(h *handler, snap *policysnapshot.Snapshot) *handler {
 	return h
 }
 
-// doorGraph grants cardholderID one portal, under an always-open schedule.
-func doorGraph(t *testing.T, cardholderID, portalCode string) *policysnapshot.Snapshot {
+// doorGraph grants the person with userCode one portal, under an always-open schedule.
+func doorGraph(t *testing.T, userCode, portalCode string) *policysnapshot.Snapshot {
 	t.Helper()
 	mk := func(v any) []byte {
 		b, err := json.Marshal(v)
@@ -50,8 +50,8 @@ func doorGraph(t *testing.T, cardholderID, portalCode string) *policysnapshot.Sn
 			Code: "g1", Schedule: "always", Portals: []string{portalCode},
 		}),
 		policykv.PrefixRole + "r1": mk(policykv.Role{Code: "r1", Groups: []string{"g1"}}),
-		policykv.PrefixUser + cardholderID: mk(policykv.User{
-			ID: cardholderID, Status: "active", Roles: []string{"r1"},
+		policykv.PrefixUser + userCode: mk(policykv.User{
+			Code: userCode, Status: "active", Roles: []string{"r1"},
 		}),
 	})
 }
@@ -89,7 +89,7 @@ func TestPreviewNamesWhatTheBadgePayloadCannotShow(t *testing.T) {
 	ch := mkCardholder(t, app, "No Login", "nologin@preview.test", nil) // badge_login absent
 	mkCredential(t, app, ch.Id, "CARD-NOLOGIN")
 
-	h := withSnapshot(testHandler(app), doorGraph(t, ch.Id, "lobby-preview"))
+	h := withSnapshot(testHandler(app), doorGraph(t, ch.GetString("code"), "lobby-preview"))
 	got, err := h.buildPreview(context.Background(), ch)
 	if err != nil {
 		t.Fatalf("buildPreview: %v", err)
@@ -118,7 +118,7 @@ func TestPreviewReportsASuspendedHolder(t *testing.T) {
 	})
 	mkCredential(t, app, ch.Id, "CARD-SUSPENDED")
 
-	h := withSnapshot(testHandler(app), doorGraph(t, ch.Id, "lobby-preview"))
+	h := withSnapshot(testHandler(app), doorGraph(t, ch.GetString("code"), "lobby-preview"))
 	got, err := h.buildPreview(context.Background(), ch)
 	if err != nil {
 		t.Fatalf("buildPreview: %v", err)
@@ -149,7 +149,7 @@ func TestPreviewCarriesNoCodesOrHardware(t *testing.T) {
 		"lock_relay": 7, "allow_remote_unlock": true,
 	})
 
-	h := withSnapshot(testHandler(app), doorGraph(t, ch.Id, "secret-code-portal"))
+	h := withSnapshot(testHandler(app), doorGraph(t, ch.GetString("code"), "secret-code-portal"))
 	got, err := h.buildPreview(context.Background(), ch)
 	if err != nil {
 		t.Fatalf("buildPreview: %v", err)
@@ -181,7 +181,7 @@ func TestBuildMeIsPerCardholder(t *testing.T) {
 	mkPortal(t, app, "granted-door", "Granted Door", map[string]any{"allow_remote_unlock": true})
 
 	// The graph grants the door to `holder` only.
-	h := withSnapshot(testHandler(app), doorGraph(t, holder.Id, "granted-door"))
+	h := withSnapshot(testHandler(app), doorGraph(t, holder.GetString("code"), "granted-door"))
 
 	mine, err := h.buildMe(context.Background(), holder)
 	if err != nil {
@@ -252,7 +252,7 @@ func TestPreviewShowsAnExpiredWindow(t *testing.T) {
 		t.Fatalf("save credential: %v", err)
 	}
 
-	h := withSnapshot(testHandler(app), doorGraph(t, ch.Id, "lobby-preview"))
+	h := withSnapshot(testHandler(app), doorGraph(t, ch.GetString("code"), "lobby-preview"))
 	got, err := h.buildPreview(context.Background(), ch)
 	if err != nil {
 		t.Fatalf("buildPreview: %v", err)

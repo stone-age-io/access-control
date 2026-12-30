@@ -5,6 +5,7 @@
 package audit
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -178,7 +179,8 @@ func (c *Consumer) recordFrom(subject string, data []byte) (*core.Record, bool, 
 	rec.Set("portal", portal)
 	rec.Set("type", ptype)
 	rec.Set("kind", kind)
-	rec.Set("user", str(body["user"]))
+	rec.Set("user_code", str(body["user_code"]))
+	rec.Set("actor", str(body["actor"]))
 	if allow, ok := body["allow"].(bool); ok {
 		rec.Set("allow", allow)
 	}
@@ -188,42 +190,32 @@ func (c *Consumer) recordFrom(subject string, data []byte) (*core.Record, bool, 
 		rec.Set("ts", ts)
 	}
 	rec.Set("payload", body)
-	c.setUserName(rec)
+	c.setNames(rec)
 	return rec, true, nil
 }
 
-// setUserName resolves the cardholder id in `user` to a display name, so the
-// console can show who an event was about without every view learning how to
-// look a person up — and so the answer is the name that was current WHEN the
-// event happened, not whatever the record says later.
+// setNames writes the names of the people a row mentions beside their identifiers:
+// the cardholder in user_code, and the operator in actor.
 //
-// `user` stays the id. This is a denormalized snapshot: the id is the join key,
-// the name is what an operator reads, and an audit trail wants both. Resolving
-// at display time instead would show a renamed cardholder's new name against an
-// old event, and would show nothing at all once that cardholder is deleted —
-// which is precisely when someone is asking who it was.
+// The name is the one that was current WHEN the event happened. Looking it up at
+// display time instead would show a renamed person's new name against an old event,
+// and nothing at all once they are deleted, which is when someone asks who it was.
 //
-// Fail-safe, like everything else here: anything that does not resolve to a
-// cardholder leaves user_name empty and the row is written regardless. That is
-// the common case for several legitimate shapes — a deny_unknown_credential tap
-// has no user, an operator command's actor is not a cardholder, and legacy rows
-// carry a name in `user` already — none of which is an error, and none of which
-// is worth failing a projection over. The UI falls back to `user`.
-//
-// No cache. It is one primary-key lookup on a message path that also loads the
-// collection and writes a row, and a cache here would have to answer when a
-// rename should become visible — a question with no good answer that this does
-// not have to ask.
-func (c *Consumer) setUserName(rec *core.Record) {
-	id := rec.GetString("user")
-	if id == "" {
-		return
+// Whatever does not resolve leaves the name empty and the row is written
+// regardless: an unknown card has no user, and a holder may since be deleted. The
+// console then shows the identifier.
+func (c *Consumer) setNames(rec *core.Record) {
+	if code := rec.GetString("user_code"); code != "" {
+		if holder, err := c.app.FindFirstRecordByData("cardholders", "code", code); err == nil {
+			rec.Set("user_name", holder.GetString("name"))
+		}
 	}
-	holder, err := c.app.FindRecordById("cardholders", id)
-	if err != nil {
-		return // not a cardholder id (command actor, legacy name, deleted holder)
+	if id := rec.GetString("actor"); id != "" {
+		if operator, err := c.app.FindRecordById("users", id); err == nil {
+			// A name is optional for an operator, and an email address is not.
+			rec.Set("actor_name", cmp.Or(operator.GetString("name"), operator.GetString("email")))
+		}
 	}
-	rec.Set("user_name", holder.GetString("name"))
 }
 
 // setSource writes body["source"] onto the row only if events.source actually
@@ -239,7 +231,7 @@ func (c *Consumer) setUserName(rec *core.Record) {
 // already from opposite directions: an emitter added values the schema did not
 // have (command/badge, now migrated in), and an unrelated feature reused the key
 // for a different question (the arm shadow's standing/scheduled/override, now
-// `armSource`). The schema is the authority on what this column may hold, so ask
+// `arm_source`). The schema is the authority on what this column may hold, so ask
 // it, and let a projection be slightly lossy rather than stuck.
 func (c *Consumer) setSource(rec *core.Record, col *core.Collection, source string) {
 	if source == "" {

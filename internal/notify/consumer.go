@@ -322,12 +322,12 @@ func Format(ev Event, consoleURL string) Message {
 			Body: fmt.Sprintf("Controller %q at location %q is %s.\n"+
 				"Doors it drives now decide on cached policy, or default-deny if it has none.\n"+
 				"last seen: %s\nts: %s\n",
-				ev.Thing, ev.Location, ev.AlarmType, str(ev.Body["lastSeen"]), ev.TS),
+				ev.Thing, ev.Location, ev.AlarmType, str(ev.Body["last_seen"]), ev.TS),
 		}
 	default: // alarm
 		body := fmt.Sprintf("Alarm type: %s\nlocation: %s\ntype: %s\nthing: %s\n",
 			ev.AlarmType, ev.Location, ev.Type, ev.Thing)
-		if point := str(ev.Body["point"]); point != "" {
+		if point := str(ev.Body["point_code"]); point != "" {
 			body += fmt.Sprintf("point: %s\n", point) // intrusion alarms name the tripped aux input
 		}
 		body += fmt.Sprintf("ts: %s\n", ev.TS)

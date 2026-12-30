@@ -500,9 +500,9 @@ How the cache behaves:
 
 Controller only, and always on. After every live sync the controller writes
 this box's portal hardware bindings to a local file: only its own `portal.*`
-records, each cut down to `code`, `type`, `location`, `controller`,
-`lockRelay`, `lockType`, `dpsInput`, `rexInput`, `dpsContact`, `rexContact`
-and `readerAddress`. No posture, schedule, credential, user, group or area.
+records, each cut down to `code`, `type`, `location`, `controller_code`,
+`lock_relay`, `lock_type`, `dps_input`, `rex_input`, `dps_contact`, `rex_contact`
+and `reader_address`. No posture, schedule, credential, user, group or area.
 
 | Key | Default | Env var | Purpose |
 |---|---|---|---|

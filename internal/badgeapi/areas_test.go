@@ -49,10 +49,10 @@ func armGraph(t *testing.T, cardholderID string, area policykv.Area) *policysnap
 		}),
 		policykv.PrefixRole + "r1": mk(policykv.Role{Code: "r1", Groups: []string{"g1"}}),
 		policykv.PrefixUser + cardholderID: mk(policykv.User{
-			ID: cardholderID, Status: "active", Roles: []string{"r1"},
+			Code: cardholderID, Status: "active", Roles: []string{"r1"},
 		}),
 		policykv.PrefixCred + "C-1": mk(policykv.Credential{
-			Value: "C-1", User: cardholderID, Status: "active",
+			Value: "C-1", UserCode: cardholderID, Status: "active",
 		}),
 	})
 }

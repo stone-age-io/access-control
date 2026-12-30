@@ -44,15 +44,15 @@ const (
 // actually disarmed (false = a no-op: not an entry portal, no area, unknown
 // record, or the area is already disarmed / can never be armed). A returned error
 // triggers a Nak (redelivery).
-// user is the cardholder the grant named, for the audit row.
-type DisarmFunc func(portal, user string) (disarmed bool, err error)
+// userCode is the cardholder the grant named, for the audit row.
+type DisarmFunc func(portal, userCode string) (disarmed bool, err error)
 
 // tapBody is the subset of the evt.tap payload the sink reads (mirrors
 // controller.TapEvent's wire tags).
 type tapBody struct {
-	User   string `json:"user"`
-	Allow  bool   `json:"allow"`
-	Reason string `json:"reason"`
+	UserCode string `json:"user_code"`
+	Allow    bool   `json:"allow"`
+	Reason   string `json:"reason"`
 }
 
 // Disarmer consumes portal decision events and disarms on authorizing grants.
@@ -149,7 +149,7 @@ func (d *Disarmer) process(subject string, data []byte) (string, error) {
 	if !ev.Allow || ev.Reason != policy.ReasonAllowGrant {
 		return "skip", nil
 	}
-	disarmed, err := d.disarm(thing, ev.User)
+	disarmed, err := d.disarm(thing, ev.UserCode)
 	if err != nil {
 		return "", err
 	}

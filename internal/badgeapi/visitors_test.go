@@ -9,6 +9,7 @@ import (
 	"ganigeorgiev.com/pocketbase/pocketbase/tests"
 
 	// Side-effect import registers the schema + fixture migrations.
+	"github.com/stone-age-io/access-control/internal/people"
 	_ "github.com/stone-age-io/access-control/pbmigrations"
 )
 
@@ -31,6 +32,7 @@ func newGuardedApp(t *testing.T) *tests.TestApp {
 		t.Fatalf("NewTestApp: %v", err)
 	}
 	t.Cleanup(app.Cleanup)
+	people.Register(app)
 	RegisterGuards(app)
 	return app
 }
@@ -103,6 +105,7 @@ func TestCardholderCreatedWithoutAPassword(t *testing.T) {
 		t.Fatalf("NewTestApp: %v", err)
 	}
 	defer bare.Cleanup()
+	people.Register(bare)
 	col, err := bare.FindCollectionByNameOrId("cardholders")
 	if err != nil {
 		t.Fatalf("cardholders collection: %v", err)

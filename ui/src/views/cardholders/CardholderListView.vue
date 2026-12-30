@@ -11,6 +11,7 @@ import { useAuthStore } from '@/stores/auth'
 import { pb } from '@/utils/pb'
 import { visitorPassState, isOverdue, VISITOR_STATES, type VisitorStateFilter } from '@/utils/visitorPass'
 import { recall, remember } from '@/utils/remembered'
+import { toCsv, downloadCsv, fileStamp } from '@/utils/csv'
 import type { Cardholder, Credential, Location, Role } from '@/types/pocketbase'
 import type { Column } from '@/components/ui/ResponsiveList.vue'
 import BaseCard from '@/components/ui/BaseCard.vue'
@@ -135,7 +136,7 @@ function complementClause(k: KindFilter): string {
 function searchClause(): string {
   const q = searchQuery.value.trim().replace(/["\\]/g, '')
   if (!q) return ''
-  return `(name ~ "${q}" || email ~ "${q}" || external_id ~ "${q}")`
+  return `(code ~ "${q}" || name ~ "${q}" || email ~ "${q}" || external_id ~ "${q}")`
 }
 
 function joined(...clauses: string[]): string {
@@ -362,6 +363,33 @@ async function handleDelete(c: Cardholder) {
   }
 }
 
+/**
+ * The active permanent people, as the file another application imports, so that each
+ * person keeps one code in both (ADR 0013 rule 4). It has no card value: that is a secret.
+ */
+const exporting = ref(false)
+async function exportCsv() {
+  exporting.value = true
+  try {
+    const people = await pb.collection('cardholders').getFullList<Cardholder>({
+      filter: joined(kindClause('permanent'), 'status != "suspended"'),
+      sort: 'name',
+      fields: 'code,external_id,name,email',
+      batch: 500,
+    })
+    downloadCsv(`people-${fileStamp()}.csv`, toCsv(people, [
+      { key: 'code', label: 'code' },
+      { key: 'external_id', label: 'external_id' },
+      { key: 'name', label: 'name' },
+      { key: 'email', label: 'email' },
+    ]))
+  } catch (err: any) {
+    toast.error(err?.message || 'Export failed')
+  } finally {
+    exporting.value = false
+  }
+}
+
 watchDebounced(searchQuery, reload, { debounce: 300 })
 onMounted(async () => {
   // First, because a remembered location is part of the Here now query.
@@ -381,7 +409,7 @@ onMounted(async () => {
         ? 'Time-bound passes issued to guests and contractors.'
         : 'People who hold credentials — staff, contractors, and visitors.'
     "
-    search-placeholder="Search by name, email, or external ID..."
+    search-placeholder="Search by name, code, email, or external ID..."
     :loading="loading"
     :error="error"
     :is-empty="cardholders.length === 0"
@@ -399,6 +427,15 @@ onMounted(async () => {
     @retry="reload"
   >
     <template #actions>
+      <button
+        type="button"
+        class="btn btn-outline w-full sm:w-auto"
+        title="Active permanent people, as a file that another application can import"
+        :disabled="exporting"
+        @click="exportCsv"
+      >
+        Export CSV
+      </button>
       <router-link
         v-if="canManage"
         to="/visitors/new"
@@ -497,7 +534,10 @@ onMounted(async () => {
         <template #cell-name="{ item }">
           <div class="flex items-center gap-2.5">
             <Avatar :name="item.name" :seed="item.id" :src="fileUrl(item, item.photo, '100x100')" />
-            <span class="font-medium">{{ item.name || 'Unnamed' }}</span>
+            <div>
+              <div class="font-medium">{{ item.name || 'Unnamed' }}</div>
+              <code class="text-xs opacity-60 whitespace-nowrap">{{ item.code }}</code>
+            </div>
             <!-- Only under All, where the two kinds are interleaved and the row would
                  otherwise not say which it is. -->
             <SoftBadge v-if="kindFilter === 'all' && isVisitor(item)" tone="info">visitor</SoftBadge>
@@ -507,6 +547,7 @@ onMounted(async () => {
           <div class="flex items-center gap-2 min-w-0">
             <Avatar :name="item.name" :seed="item.id" size="xs" :src="fileUrl(item, item.photo, '100x100')" />
             <span class="text-sm font-bold text-primary truncate">{{ item.name || 'Unnamed' }}</span>
+            <code class="text-xs opacity-60 whitespace-nowrap">{{ item.code }}</code>
             <SoftBadge v-if="kindFilter === 'all' && isVisitor(item)" tone="info">visitor</SoftBadge>
           </div>
         </template>

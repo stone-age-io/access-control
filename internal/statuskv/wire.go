@@ -90,30 +90,30 @@ const (
 type PortalStatus struct {
 	Code       string `json:"code"`
 	Location   string `json:"location"`
-	Controller string `json:"controller"`
-	Door       string `json:"door"`      // DoorOpen | DoorClosed | DoorUnknown
-	Posture    string `json:"posture"`   // current effective posture
-	Source     string `json:"source"`    // PostureSource* — provenance of Posture
-	Held       bool   `json:"held"`      // held-open alarm active
-	UpdatedAt  string `json:"updatedAt"` // RFC3339 UTC
+	Controller string `json:"controller_code"`
+	Door       string `json:"door"`       // DoorOpen | DoorClosed | DoorUnknown
+	Posture    string `json:"posture"`    // current effective posture
+	Source     string `json:"source"`     // PostureSource* — provenance of Posture
+	Held       bool   `json:"held"`       // held-open alarm active
+	UpdatedAt  string `json:"updated_at"` // RFC3339 UTC
 }
 
 // AuxInputStatus is the live shadow of a named auxiliary input (observe-only).
 type AuxInputStatus struct {
 	Code       string `json:"code"`
 	Location   string `json:"location"`
-	Controller string `json:"controller"`
+	Controller string `json:"controller_code"`
 	Active     bool   `json:"active"` // input line asserted
-	UpdatedAt  string `json:"updatedAt"`
+	UpdatedAt  string `json:"updated_at"`
 }
 
 // AuxOutputStatus is the live shadow of a named auxiliary output relay.
 type AuxOutputStatus struct {
 	Code       string `json:"code"`
 	Location   string `json:"location"`
-	Controller string `json:"controller"`
+	Controller string `json:"controller_code"`
 	Energized  bool   `json:"energized"` // standing held state (on/off)
-	UpdatedAt  string `json:"updatedAt"`
+	UpdatedAt  string `json:"updated_at"`
 }
 
 // AreaStatus is one controller's view of an area's effective arm-state. Because
@@ -129,9 +129,9 @@ type AuxOutputStatus struct {
 type AreaStatus struct {
 	Code       string   `json:"code"`
 	Location   string   `json:"location"`
-	Controller string   `json:"controller"`
-	Arm        string   `json:"arm"`    // AreaArmed | AreaDisarmed (this controller's effective state)
-	Source     string   `json:"source"` // standing | scheduled | override (provenance, PostureSource*)
-	Peers      []string `json:"peers"`  // all participating controller codes (the denominator)
-	UpdatedAt  string   `json:"updatedAt"`
+	Controller string   `json:"controller_code"`
+	Arm        string   `json:"arm"`                   // AreaArmed | AreaDisarmed (this controller's effective state)
+	Source     string   `json:"source"`                // standing | scheduled | override (provenance, PostureSource*)
+	Peers      []string `json:"peer_controller_codes"` // all participating controller codes (the denominator)
+	UpdatedAt  string   `json:"updated_at"`
 }

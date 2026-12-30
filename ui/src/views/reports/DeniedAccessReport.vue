@@ -38,7 +38,7 @@ function rangeFilter(): string {
 // event bodies the report never opens across the wire and through two JSON
 // passes. This is the one query where that matters: the paged views fetch 25
 // rows at a time, and this one fetches the entire range at once.
-const FIELDS = 'id,ts,created,location,portal,credential,user,user_name,reason'
+const FIELDS = 'id,ts,created,location,portal,credential,user_code,user_name,actor,actor_name,reason'
 
 async function load() {
   loading.value = true

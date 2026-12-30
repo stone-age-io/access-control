@@ -80,7 +80,7 @@ func (s *Site) Play(event string) string {
 	switch f[0] {
 	case "tap":
 		d := s.p.Tap(s.m, portal, arg(2), at(3))
-		return join(d.Reason, d.User, itoa(d.Pulse))
+		return join(d.Reason, d.UserCode, itoa(d.Pulse))
 	case "rex":
 		unlock, pulse := s.p.REX(s.m, portal, at(2))
 		return join(btoa(unlock), itoa(pulse))

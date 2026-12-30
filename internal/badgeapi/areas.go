@@ -177,7 +177,7 @@ func (h *handler) pulseOutput(e *core.RequestEvent) error {
 			reason = d.Reason
 			continue
 		}
-		if err := h.publishOutputPulse(snap, output, code, cardholder.Id); err != nil {
+		if err := h.publishOutputPulse(snap, output, code, cardholder.GetString("code")); err != nil {
 			h.log.Error("badge output: publish failed", "aux", code, "error", err)
 			return e.InternalServerError("failed to publish command", err)
 		}
@@ -194,7 +194,7 @@ func (h *handler) pulseOutput(e *core.RequestEvent) error {
 // publishOutputPulse emits the same cmd.output an operator's output button emits, with
 // `seconds: 0` so the controller uses the output's own configured pulse duration —
 // a badge holder does not choose how long a relay stays closed.
-func (h *handler) publishOutputPulse(snap *policysnapshot.Snapshot, output *core.Record, code, cardholderID string) error {
+func (h *handler) publishOutputPulse(snap *policysnapshot.Snapshot, output *core.Record, code, userCode string) error {
 	locCode, ok := snap.OutputLocation(code)
 	if !ok || locCode == "" {
 		loc, err := h.app.FindRecordById("locations", output.GetString("location"))
@@ -204,10 +204,10 @@ func (h *handler) publishOutputPulse(snap *policysnapshot.Snapshot, output *core
 		locCode = loc.GetString("code")
 	}
 	payload, err := json.Marshal(map[string]any{
-		"action":  "pulse",
-		"seconds": 0,
-		"actor":   "badge:" + cardholderID,
-		"reason":  "remote_output",
+		"action":    "pulse",
+		"seconds":   0,
+		"user_code": userCode,
+		"reason":    "remote_output",
 	})
 	if err != nil {
 		return err
@@ -253,8 +253,8 @@ type badgeOutput struct {
 // areasForBadge resolves the graph's area codes to display records, dropping any code
 // with no PocketBase row (mid-rename, or KV ahead of the DB) rather than showing a
 // nameless area. Sorted by name so the list is stable between polls.
-func (h *handler) areasForBadge(snap *policysnapshot.Snapshot, cardholderID string, now time.Time) []badgeArea {
-	rights := snap.AreasFor(cardholderID)
+func (h *handler) areasForBadge(snap *policysnapshot.Snapshot, userCode string, now time.Time) []badgeArea {
+	rights := snap.AreasFor(userCode)
 	codes := make([]string, 0, len(rights))
 	for code := range rights {
 		codes = append(codes, code)
@@ -323,8 +323,8 @@ func armStateFor(rec *core.Record, snap *policysnapshot.Snapshot, code string, n
 }
 
 // outputsForBadge is areasForBadge's sibling for aux outputs.
-func (h *handler) outputsForBadge(snap *policysnapshot.Snapshot, cardholderID string) []badgeOutput {
-	codes := snap.OutputsFor(cardholderID)
+func (h *handler) outputsForBadge(snap *policysnapshot.Snapshot, userCode string) []badgeOutput {
+	codes := snap.OutputsFor(userCode)
 	sort.Strings(codes)
 
 	out := make([]badgeOutput, 0, len(codes))

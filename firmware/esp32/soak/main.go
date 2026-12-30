@@ -44,6 +44,7 @@ import (
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
+	"github.com/stone-age-io/access-control/internal/report"
 )
 
 const (
@@ -304,10 +305,12 @@ func (s *soak) health() {
 		return
 	}
 	var h struct {
-		Identity struct{ StartedAt time.Time }
-		Build    struct{ Revision string }
-		Board    struct{ FreeRAM, LowestRAM, FreePSRAM, ResetReason uint32 }
-		NATS     struct {
+		Identity struct {
+			StartedAt time.Time `json:"started_at"`
+		}
+		Build struct{ Revision string }
+		Board report.Board
+		NATS  struct {
 			URL        string
 			Reconnects int
 		}

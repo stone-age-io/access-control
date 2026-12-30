@@ -136,8 +136,8 @@ func basePolicy() *Policy {
 			"g1": {Code: "g1", Portals: set("lobby"), Schedule: "biz"},
 		},
 		Roles: map[string]Role{"r1": {Code: "r1", Groups: []string{"g1"}}},
-		Users: map[string]User{"u1": {ID: "u1", Status: StatusActive, Roles: []string{"r1"}}},
-		Creds: map[string]Credential{"C1": {Value: "C1", User: "u1", Status: StatusActive}},
+		Users: map[string]User{"u1": {Code: "u1", Status: StatusActive, Roles: []string{"r1"}}},
+		Creds: map[string]Credential{"C1": {Value: "C1", UserCode: "u1", Status: StatusActive}},
 	}
 }
 
@@ -149,19 +149,19 @@ func TestDecide(t *testing.T) {
 
 	// variant policies for status-based denies
 	revoked := basePolicy()
-	revoked.Creds["C1"] = Credential{Value: "C1", User: "u1", Status: StatusRevoked}
+	revoked.Creds["C1"] = Credential{Value: "C1", UserCode: "u1", Status: StatusRevoked}
 	suspendedUser := basePolicy()
-	suspendedUser.Users["u1"] = User{ID: "u1", Status: StatusSuspended, Roles: []string{"r1"}}
+	suspendedUser.Users["u1"] = User{Code: "u1", Status: StatusSuspended, Roles: []string{"r1"}}
 
 	// variant policies for credential validity bounds (evaluated at mon0900).
 	notYetValid := basePolicy()
-	notYetValid.Creds["C1"] = Credential{Value: "C1", User: "u1", Status: StatusActive,
+	notYetValid.Creds["C1"] = Credential{Value: "C1", UserCode: "u1", Status: StatusActive,
 		ValidFrom: local(loc, 2026, 2, 1, 0, 0)} // activates in February
 	expired := basePolicy()
-	expired.Creds["C1"] = Credential{Value: "C1", User: "u1", Status: StatusActive,
+	expired.Creds["C1"] = Credential{Value: "C1", UserCode: "u1", Status: StatusActive,
 		ValidUntil: local(loc, 2025, 12, 31, 23, 59)} // expired last year
 	withinValidity := basePolicy()
-	withinValidity.Creds["C1"] = Credential{Value: "C1", User: "u1", Status: StatusActive,
+	withinValidity.Creds["C1"] = Credential{Value: "C1", UserCode: "u1", Status: StatusActive,
 		ValidFrom: local(loc, 2026, 1, 1, 0, 0), ValidUntil: local(loc, 2026, 12, 31, 23, 59)}
 
 	tests := []struct {
@@ -204,8 +204,8 @@ func TestDecide(t *testing.T) {
 			if got.Reason != tc.wantReason {
 				t.Errorf("Reason = %q, want %q", got.Reason, tc.wantReason)
 			}
-			if got.User != tc.wantUser {
-				t.Errorf("User = %q, want %q", got.User, tc.wantUser)
+			if got.UserCode != tc.wantUser {
+				t.Errorf("User = %q, want %q", got.UserCode, tc.wantUser)
 			}
 			if got.Pulse != tc.wantPulse {
 				t.Errorf("Pulse = %d, want %d", got.Pulse, tc.wantPulse)
@@ -242,8 +242,8 @@ func TestDecideCommandGrant(t *testing.T) {
 				t.Errorf("DecideCommandGrant(%q, %q) = %+v, want allow=%v reason=%q pulse=%d",
 					tc.posture, tc.portal, got, tc.wantAllow, tc.wantReason, tc.wantPulse)
 			}
-			if got.User != "" {
-				t.Errorf("User = %q, want empty (a command names an actor, not a cardholder)", got.User)
+			if got.UserCode != "" {
+				t.Errorf("User = %q, want empty (a command names an actor, not a cardholder)", got.UserCode)
 			}
 		})
 	}

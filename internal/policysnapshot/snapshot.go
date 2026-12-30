@@ -57,7 +57,7 @@ type Snapshot struct {
 type Result struct {
 	Allow         bool   `json:"allow"`
 	Reason        string `json:"reason"`
-	User          string `json:"user"`
+	UserCode      string `json:"userCode"`
 	Pulse         int    `json:"pulse"`
 	Posture       string `json:"posture"`       // effective posture fed to Decide
 	PostureSource string `json:"postureSource"` // standing | scheduled | override
@@ -148,7 +148,7 @@ func Build(entries map[string][]byte) *Snapshot {
 			if json.Unmarshal(value, &w) != nil {
 				continue
 			}
-			s.graph.Users[w.ID] = policy.User{ID: w.ID, Status: w.Status, Roles: w.Roles}
+			s.graph.Users[w.Code] = policy.User{Code: w.Code, Status: w.Status, Roles: w.Roles}
 
 		case strings.HasPrefix(key, policykv.PrefixCred):
 			var w policykv.Credential
@@ -164,7 +164,7 @@ func Build(entries map[string][]byte) *Snapshot {
 				continue
 			}
 			s.graph.Creds[w.Value] = policy.Credential{
-				Value: w.Value, User: w.User, Status: w.Status,
+				Value: w.Value, UserCode: w.UserCode, Status: w.Status,
 				ValidFrom: validFrom, ValidUntil: validUntil,
 			}
 
@@ -249,9 +249,9 @@ func SnapshotKV(ctx context.Context, kv jetstream.KeyValue) (map[string][]byte, 
 //
 // It exists for the badge view's door list. Ordering is not defined (map iteration),
 // so callers that display it should sort.
-func (s *Snapshot) PortalsFor(userID string) []string {
+func (s *Snapshot) PortalsFor(userCode string) []string {
 	seen := make(map[string]struct{})
-	s.walkGroups(userID, func(g policy.AccessGroup) {
+	s.walkGroups(userCode, func(g policy.AccessGroup) {
 		for portalCode := range g.Portals {
 			if _, known := s.graph.Portals[portalCode]; known {
 				seen[portalCode] = struct{}{}
@@ -274,9 +274,9 @@ func (s *Snapshot) PortalsFor(userID string) []string {
 // showing it with both buttons disabled would tell a holder about an area they have
 // no authority over, and the operator's fix for that misconfiguration is on the group,
 // not the badge. Ordering is undefined (map iteration); callers that display it sort.
-func (s *Snapshot) AreasFor(userID string) map[string]ArmRights {
+func (s *Snapshot) AreasFor(userCode string) map[string]ArmRights {
 	out := make(map[string]ArmRights)
-	s.walkGroups(userID, func(g policy.AccessGroup) {
+	s.walkGroups(userCode, func(g policy.AccessGroup) {
 		if !g.CanArm && !g.CanDisarm {
 			return
 		}
@@ -305,9 +305,9 @@ type ArmRights struct {
 
 // OutputsFor returns the aux-output codes on the given cardholder's badge — the
 // output equivalent of PortalsFor, with the same caveats.
-func (s *Snapshot) OutputsFor(userID string) []string {
+func (s *Snapshot) OutputsFor(userCode string) []string {
 	seen := make(map[string]struct{})
-	s.walkGroups(userID, func(g policy.AccessGroup) {
+	s.walkGroups(userCode, func(g policy.AccessGroup) {
 		for code := range g.Outputs {
 			if _, known := s.graph.Outputs[code]; known {
 				seen[code] = struct{}{}
@@ -324,8 +324,8 @@ func (s *Snapshot) OutputsFor(userID string) []string {
 // walkGroups calls fn once per group reachable from the given cardholder id, skipping
 // dangling role/group references (fail-safe: they contribute nothing). A group reached
 // through two roles is visited twice; every caller unions, so that is harmless.
-func (s *Snapshot) walkGroups(userID string, fn func(policy.AccessGroup)) {
-	u, ok := s.graph.Users[userID]
+func (s *Snapshot) walkGroups(userCode string, fn func(policy.AccessGroup)) {
+	u, ok := s.graph.Users[userCode]
 	if !ok {
 		return
 	}
@@ -440,7 +440,7 @@ func (s *Snapshot) Simulate(cred, portal string, atUTC time.Time, override strin
 	}
 
 	d := policy.Decide(&s.graph, loc, posture, cred, portal, atUTC)
-	r.Allow, r.Reason, r.User, r.Pulse = d.Allow, d.Reason, d.User, d.Pulse
+	r.Allow, r.Reason, r.UserCode, r.Pulse = d.Allow, d.Reason, d.UserCode, d.Pulse
 	return r
 }
 

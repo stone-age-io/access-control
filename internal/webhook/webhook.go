@@ -81,9 +81,9 @@ type Payload struct {
 	Type string `json:"type"`
 	// Kind/Location/Thing/ThingType mirror the event subject's parts.
 	Kind      string `json:"kind"`
-	Location  string `json:"location"`
-	Thing     string `json:"thing"`
-	ThingType string `json:"thingType"`
+	Location  string `json:"location_code"`
+	Thing     string `json:"thing_code"`
+	ThingType string `json:"thing_type"`
 	// TS is the event's own timestamp (RFC3339 UTC), not the delivery time.
 	TS string `json:"ts"`
 	// Seq is the JetStream stream sequence — stable, unique, and the same value

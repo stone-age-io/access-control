@@ -1,0 +1,1 @@
+function e(e){let t=e?.response?.data??{};return Object.fromEntries(Object.entries(t).map(([e,t])=>[e,t?.message??``]))}export{e as t};

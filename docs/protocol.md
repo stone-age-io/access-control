@@ -63,15 +63,15 @@ it.
 | :--- | :--- | :--- | :--- |
 | `acc.{location}.tap.{type}.{thing}` | → ctrl | core NATS | `{"cred":"..."}` or a bare credential string |
 | `acc.{location}.cmd.{type}.{thing}.posture` | → ctrl | core NATS | `{"posture":"…","actor":"…","reason":"…","until":"…"}` |
-| `acc.{location}.cmd.{type}.{thing}.grant` | → ctrl | core NATS | `{"seconds":N,"actor":"…","reason":"…","source"?}` |
-| `acc.{location}.cmd.auxout.{thing}.output` | → ctrl | core NATS | `{"action":"on"\|"off"\|"pulse","seconds":N,"actor":"…","reason":"…"}` |
+| `acc.{location}.cmd.{type}.{thing}.grant` | → ctrl | core NATS | `{"seconds":N,"actor"?,"user_code"?,"reason":"…","source"?}` |
+| `acc.{location}.cmd.auxout.{thing}.output` | → ctrl | core NATS | `{"action":"on"\|"off"\|"pulse","seconds":N,"actor"?,"user_code"?,"reason":"…"}` |
 | `acc.{location}.evt.fire` | ↔ | core NATS → JetStream | `{"active":bool,"ts"}` |
-| `acc.{location}.evt.{type}.{thing}.tap` | ctrl → (accessd → for a denied badge unlock) | core NATS → JetStream | `{"user","allow","reason","ts","source"?}` |
+| `acc.{location}.evt.{type}.{thing}.tap` | ctrl → (accessd → for a denied badge unlock) | core NATS → JetStream | `{"user_code"?,"actor"?,"allow","reason","ts","source"?}` |
 | `acc.{location}.evt.{type}.{thing}.state` | ctrl → | core NATS → JetStream | `{"posture","actor?","reason?","ts"}` |
 | `acc.{location}.evt.{type}.{thing}.alarm` | ctrl → | core NATS → JetStream | `{"type","ts"}` |
-| `acc.{location}.evt.area.{code}.alarm` | ctrl → | core NATS → JetStream | `{"type":"intrusion","point","ts"}` |
-| `acc.{location}.evt.area.{code}.state` | accessd → | core NATS → JetStream | `{"arm","previous","controller","armSource","ts"}` |
-| `acc.{location}.evt.ctrl.{code}.state` | accessd → | core NATS → JetStream | `{"status","lastSeen","ts"}` |
+| `acc.{location}.evt.area.{code}.alarm` | ctrl → | core NATS → JetStream | `{"type":"intrusion","point_code","ts"}` |
+| `acc.{location}.evt.area.{code}.state` | accessd → | core NATS → JetStream | `{"arm","previous","controller_code","arm_source","ts"}` |
+| `acc.{location}.evt.ctrl.{code}.state` | accessd → | core NATS → JetStream | `{"status","last_seen","ts"}` |
 | `acc.{location}.heartbeat.ctrl.{code}` | ctrl → accessd | core NATS (**not** JetStream) | `{"code","location","ts"}` |
 | `acc.{location}.cmd.ctrl.{code}.health` | → ctrl, request/reply | core NATS (**not** JetStream) | any request body; the reply is the [health report](#controller-health) |
 | `acc.{location}.cmd.ctrl.{code}.update` | → ctrl (ESP32 board only), request/reply | core NATS (**not** JetStream) | the name of an object in the bucket `ACC_FIRMWARE`; the reply is a line of text ([updates](f8.md#without-the-console)) |
@@ -95,8 +95,10 @@ A credential value is in two places on the bus:
   direct-gets from `KV_ACC_POLICY`, such as a console operator's `>`, belongs
   to someone who may see card numbers.
 
-The `evt.tap` decision names the cardholder by `user` and never carries the
-value, because a stream keeps it (ADR 0010 rule 7 in platform-docs). To trace a card, use the controller's diagnostics page or its
+The `evt.tap` decision names the cardholder by their code, in `user_code`, and never
+carries the value, because a stream keeps it (ADR 0010 rule 7 in platform-docs). For
+the same reason nobody's card value may be their own code: accessd refuses to save
+one. To trace a card, use the controller's diagnostics page or its
 `tap decided` log line ([Controller](controller.md)). Earlier releases sent
 `cred` on the event, and the `events` rows they wrote keep it.
 
@@ -123,11 +125,11 @@ projector emits the event from there.
   3-box area reports three transitions, each naming its own controller.
 - It is the only trace a scheduled auto-arm leaves anywhere in the system.
 - `arm`/`previous` are `armed`/`disarmed`. `ts` is the shadow's own
-  `updatedAt`.
+  `updated_at`.
 - It fires only when an existing projection row's state changes. A key's first
   report is not a transition, so a cold boot produces no event per area.
 - The shadow's provenance (`standing`/`scheduled`/`override`) travels as
-  **`armSource`**, not `source`, because `source` is the audit projection's
+  **`arm_source`**, not `source`, because `source` is the audit projection's
   select over how an event arrived and rejects these values (see
   [Audit Projection](#11-audit-projection)).
 
@@ -135,7 +137,7 @@ projector emits the event from there.
 they would flood it. An online↔offline flip is one event per outage, and it is
 audited. `ctrl` is the reserved controller token the heartbeat also uses. The
 heartbeat rides its own channel, so the stream cannot capture it; this event
-rides `evt`, so it can. `status` is `online`/`offline`. `lastSeen` is
+rides `evt`, so it can. `status` is `online`/`offline`. `last_seen` is
 the controller record's `last_seen` in RFC 3339, such as
 `2026-12-19T17:31:47.351Z`, or `""` for a controller never seen. Before
 this release it was PocketBase's datetime format (`2006-01-02 15:04:05.000Z`). The subject's `{location}` comes
@@ -195,8 +197,8 @@ nats req acc.hq.cmd.ctrl.ctrl-hq-1.health ''
 ```
 
 The reply is the status page's `/status.json` report **without its recent
-decisions**: `generatedAt`, `identity`, `build`, `nats`, `policy`, `portals`,
-`fire`, `auxOutputs`, `auxInputs` and `alarms`. Each decision carries the raw
+decisions**: `generated_at`, `identity`, `build`, `nats`, `policy`, `portals`,
+`fire`, `aux_outputs`, `aux_inputs` and `alarms`. Each decision carries the raw
 credential value that was presented, and this reply goes to anyone the account
 lets publish on the subject. What a card did is in the events stream instead.
 Read `policy.state` first: `synced`, `cached` (on the offline snapshot) or
@@ -239,6 +241,8 @@ Both binaries register as NATS micro services, so `nats micro ls` (or any
 
 ### Command Details
 
+- **Who sent it.** `actor` is the record id of an operator, never an email or a
+  name. `user_code` is a badge holder. A command carries the one that applies.
 - **posture** installs a runtime posture override for the portal. Valid
   values are `secure`, `free_access`, `unlocked`, `lockdown`, `disabled`, or
   `clear`. `clear` reverts to the *effective* posture from policy: the
@@ -255,9 +259,8 @@ Both binaries register as NATS micro services, so `nats micro ls` (or any
 - **grant** is a momentary strike pulse: the same physical effect as a
   credential grant, operator-initiated, and distinct from a standing posture
   change. `seconds <= 0` (or omitted) falls back to the portal's configured
-  `pulseSeconds`. It emits an `evt.tap` with `allow=true`,
-  `reason=allow_command_grant` and `user` set to the issuing
-  actor, so the open is attributable in the audit trail. The optional `source`
+  `pulse_seconds`. It emits an `evt.tap` with `allow=true`,
+  `reason=allow_command_grant` and the command's `actor` or `user_code`, so the open is attributable in the audit trail. The optional `source`
   names the remote surface that sent it and is copied onto that event. The
   badge tier sends `badge`. Absent or empty (the operator route, and any older
   publisher) becomes `command`. The command's own `reason` is only logged.
@@ -269,7 +272,7 @@ Both binaries register as NATS micro services, so `nats micro ls` (or any
   `deny_point_disabled`.
 - **output** drives a named auxiliary output relay (`auxout` type). `on`/`off`
   set the standing held state. `pulse` energizes momentarily (`seconds<=0`
-  falls back to the aux output's configured `pulseSeconds`). Any other action
+  falls back to the aux output's configured `pulse_seconds`). Any other action
   is ignored. Aux outputs are first-class Things bound to a controller,
   addressed like portals, and their live state flows up the status channel
   (`auxout.{code}`). An output command emits **no** event and leaves no
@@ -277,13 +280,13 @@ Both binaries register as NATS micro services, so `nats micro ls` (or any
   momentary and not shown.
 - **fire** toggles a location's fire-alarm-input state. While it is active,
   the controller **suppresses alarm emission** for that location if the
-  location opts in with `faiSuppress` (forced and held-open events would be
+  location opts in with `fai_suppress` (forced and held-open events would be
   false alarms during evacuation). It never changes posture and never unlocks.
   It is location-scoped, not per-portal, and lives on the `evt` namespace, not
   `cmd`, because it is both a control input the controller subscribes to and an
   audited event the stream captures (`kind="fire"`). The subject
   `acc.{location}.evt.fire` goes both ways: a controller whose `aux_input` has
-  `pointType: "fire"` publishes it on **both edges** (assert and clear), and
+  `point_type: "fire"` publishes it on **both edges** (assert and clear), and
   every controller at that location, including the publisher (idempotently),
   subscribes and applies it. That is why the subject is location-scoped while
   the contact is bound to one box.
@@ -293,14 +296,14 @@ Both binaries register as NATS micro services, so `nats micro ls` (or any
 ## 3. Door Monitoring & Alarms
 
 The controller runs a per-portal door-state machine fed by two digital inputs:
-a **door-position switch** (DPS, `dpsInput`) and an optional
-**request-to-exit** (REX, `rexInput`). It emits `evt.alarm` events as
+a **door-position switch** (DPS, `dps_input`) and an optional
+**request-to-exit** (REX, `rex_input`). It emits `evt.alarm` events as
 `{"type","ts"}`, where `type` is a stable string, like a reason code:
 
 | `type` | Meaning |
 | :--- | :--- |
 | `forced` | The door opened with no recent grant or REX: a break-in |
-| `held` | An authorized-open door stayed open past `heldOpenSeconds` (DOTL) |
+| `held` | An authorized-open door stayed open past `held_open_seconds` (DOTL) |
 | `held_clear` | A previously-held door closed |
 | `no_entry` | A grant whose grace window expired with no door-open ("access granted, no entry") |
 | `intrusion` | An armed area's `intrusion` aux point, or any `tamper_24h` point, went active (the point must belong to an area); **or** a member portal was forced while its area is armed |
@@ -322,7 +325,7 @@ someone who badged and walked away.
 - It is diagnostic, not urgent, so notification treats it as opt-in (see
   [Notifications & Webhook](#12-notifications--webhook)).
 - It is emitted only where an open is **observable**, which takes two things:
-  the portal's binding declares a `dpsInput`, *and* the controller has a
+  the portal's binding declares a `dps_input`, *and* the controller has a
   door-input driver. Either alone is not enough. They agree on real hardware
   and differ under `driver: mock`, which has a lock and no inputs. So a box on
   `driver: mock` (every demo and dev box) emits no `no_entry` at all, rather
@@ -332,13 +335,13 @@ someone who badged and walked away.
 
 While a location's **fire** input is active, alarm emission is suppressed
 (forced, held, `no_entry` and intrusion alarms during evacuation would be
-false), but only if the location opts in with `faiSuppress`. **`held_clear` is
+false), but only if the location opts in with `fai_suppress`. **`held_clear` is
 always emitted**: a clear cannot be a false alarm, and dropping it would leave
 an active held-open on the console with no later event to resolve it. The DOTL
-timer runs locally on the controller; its threshold (`heldOpenSeconds`) comes
+timer runs locally on the controller; its threshold (`held_open_seconds`) comes
 from policy, but `policy.Decide` never reads it.
 
-A location's fire input is an `aux_input` whose `pointType` is **`fire`**. It
+A location's fire input is an `aux_input` whose `point_type` is **`fire`**. It
 is electrically an ordinary dry contact, so it needs no dedicated driver
 interface. Its transport is under [Command Details](#command-details).
 Software only suppresses alarm noise, records and notifies.
@@ -350,13 +353,13 @@ Software only suppresses alarm noise, records and notifies.
 
 ### Contact sense and lock type
 
-Each input's **contact sense** is set per install (`dpsContact`/`rexContact`/
+Each input's **contact sense** is set per install (`dps_contact`/`rex_contact`/
 `aux_input.contact`, see [Policy KV](#8-policy-kv-acc_policy)). A
 normally-open or normally-closed contact is folded onto the board's electrical
 polarity, so "active" always means the monitored condition is asserted,
 whatever the wiring. By default a REX press only shunts the forced alarm. With
-`rexUnlock` the controller also pulses the strike (electric egress). The
-strike's fail-safe behavior follows `lockType`: a fail-secure **strike** idles
+`rex_unlock` the controller also pulses the strike (electric egress). The
+strike's fail-safe behavior follows `lock_type`: a fail-secure **strike** idles
 de-energized (locked), while a fail-safe **maglock** idles energized (locked)
 and releases on power loss. The controller writes the idle level when it arms
 a portal and on a graceful stop. A crash writes nothing: an MCP23017 latch
@@ -374,7 +377,7 @@ An **area** is a logical, single-location arm-state grouping that may span
 several controllers. A **point** of an area is either an **aux input** (a bare
 contact or DPS-only door) or a **portal** (a full reader/DPS/REX door).
 Membership lives on each (`aux_input.area` + `point_type`, or `portal.area`).
-The participant set (`peers`) and "which areas this box drives" union both
+The participant set (`peer_controller_codes`) and "which areas this box drives" union both
 kinds.
 
 For an **aux input**, `point_type` decides the trip:
@@ -396,7 +399,7 @@ escalates nothing.
 
 Intrusion alarms are addressed as a Thing of type `area` and reuse the generic
 alarm subject `acc.{location}.evt.area.{areacode}.alarm`, with body
-`{"type":"intrusion","point":"<aux-or-portal-code>","ts"}`. The existing
+`{"type":"intrusion","point_code":"<aux-or-portal-code>","ts"}`. The existing
 `acc.*.evt.>` stream subject captures them with no change. They
 go through the same fire-suppression gate as door alarms. Like `forced`, an
 intrusion alarm is **edge-triggered**: one per active edge, so a
@@ -406,12 +409,12 @@ no new timer. The events row stays unacknowledged until an operator acks it.
 ### Arm-state is durable
 
 Unlike posture, a reboot must not silently disarm, so arming rides the policy
-KV. An operator arm or disarm writes a durable `armOverride` field on the area
+KV. An operator arm or disarm writes a durable `arm_override` field on the area
 record (through accessd), the mirror propagates it, and every participating
 controller converges.
 
 The controller resolves the effective arm-state the same way it resolves
-scheduled posture: `armOverride` → `autoArm` (while `autoSchedule`'s window is
+scheduled posture: `arm_override` → `auto_arm` (while `auto_schedule_code`'s window is
 open, holidays honored) → standing `arm`. The fail-safe direction is the
 **inverse of access**: an unresolved or unknown area falls back to standing
 (default disarmed) and never arms by mistake. Arm-state boundaries fire no
@@ -423,11 +426,11 @@ alarm themselves; they only change whether a future trip alarms.
 
 ### Entry-disarm
 
-A portal flagged `disarmOnGrant` is an *entry* door: a valid credential grant
+A portal flagged `disarm_on_grant` is an *entry* door: a valid credential grant
 there durably disarms its area. Arm-state is durable and central, and an area
 spans controllers, so this cannot be a local edge action. The edge emits the
 `evt.tap` it already emits. accessd's **disarm sink** (`internal/disarm`)
-observes the grant and writes the same durable `armOverride: disarmed` the
+observes the grant and writes the same durable `arm_override: disarmed` the
 manual disarm route writes, and the mirror converges every peer controller.
 The disarm sink is one of
 [four independent durables](accessd.md#the-four-durables) on `ACC_EVENTS`,
@@ -457,13 +460,13 @@ beside the audit, notify and webhook consumers:
 
 ### One-shot release
 
-A disarm `armOverride` (manual *or* entry-disarm) on a *scheduled* area is
+A disarm `arm_override` (manual *or* entry-disarm) on a *scheduled* area is
 released automatically at the next scheduled arm. accessd's
-`internal/armrelease` sweep clears `armOverride` once the area's base
-arm-state (scheduled `autoArm` or standing `arm`, override excluded) is
+`internal/armrelease` sweep clears `arm_override` once the area's base
+arm-state (scheduled `auto_arm` or standing `arm`, override excluded) is
 disarmed. So scheduled auto-arm plus entry-disarm loops on its own: arm
 overnight, the first badge disarms in the morning, re-arm at the next window,
-with no operator action. An area with **no** `autoSchedule` has no scheduled
+with no operator action. An area with **no** `auto_schedule_code` has no scheduled
 arm to revert to, so its disarm override stays until an operator clears it
 (`arm-clear`).
 
@@ -506,10 +509,10 @@ the accessd side make it safe:
 The published body is:
 
 ```json
-{"seconds":0,"actor":"badge:<cardholderId>","reason":"remote_unlock","source":"badge"}
+{"seconds":0,"user_code":"9KD-4PX","reason":"remote_unlock","source":"badge"}
 ```
 
-`actor` names the person rather than an operator email. `source: badge` makes
+`user_code` names the badge holder, and there is no `actor`: no operator sent it. `source: badge` makes
 the controller's resulting `evt.tap` say so (an operator grant's says
 `command`). The grant is `allow_command_grant`, not a credential grant, so,
 like an operator door-pop, a badge remote unlock **cannot** trigger
@@ -532,7 +535,7 @@ These use the same two checks, with one difference in shape:
 - `POST /api/badge/outputs/{id}/pulse` is authorized by `policy.DecideOutput`
   and gated by `aux_output.allow_remote`. It publishes the **existing**
   `cmd.output` with `action: "pulse"`, `seconds: 0` (the output's own
-  configured duration), `actor: "badge:<cardholderId>"`, and
+  configured duration), `user_code` with the holder's code, and
   `reason: "remote_output"`. The badge offers no `on`/`off`: a momentary act is
   self-limiting, and a relay energized from a phone and left is not.
 
@@ -548,11 +551,11 @@ disarm on a scheduled area, so a holder's disarm strands nothing.
 to.
 
 The preview does not mint the holder a session for the operator to drive. A
-badge action stamps the **cardholder** as its actor, so those commands would be
+badge action carries the **cardholder's** `user_code`, so those commands would be
 indistinguishable on the wire and in `events` from the holder's own. An
 operator who needs a door opened publishes `cmd.grant` through the operator
-route under their own `command` capability, where `actor` is their email
-rather than `badge:<id>`.
+route under their own `command` capability, where `actor` is their record id
+and there is no `user_code`.
 
 ---
 
@@ -573,7 +576,7 @@ posture three ways:
 
 The reconcile is a *sampling* loop. It reads "is the window open now" and never
 computes boundaries, so the interval only sets latency and has no effect on
-correctness. If an `autoSchedule` is set but not yet loaded (mid re-sync), the
+correctness. If an `auto_schedule_code` is set but not yet loaded (mid re-sync), the
 reconcile keeps the previous hold rather than flapping the door.
 
 A momentary `Pulse` composes with the hold: the strike is energized while
@@ -595,7 +598,7 @@ portal at idle (from the bindings snapshot, before policy syncs).
 | `osdp` | A real OSDP reader polled on the model's RS485 bus. Clear-text in v1; OSDP Secure Channel is a planned fast-follow. |
 | `both` | The NATS reader for **every** portal, plus the OSDP reader for the portals that have a physical reader. |
 
-Under `both` a portal opts into OSDP with its `readerAddress`: `>= 0` is a
+Under `both` a portal opts into OSDP with its `reader_address`: `>= 0` is a
 reader at that PD address, and `-1` is NATS-only. An absent value reads as 0,
 so it means PD 0. `osdp` and `both` require `controller.model` (for its RS485
 serial port). Each emitted `evt.tap` carries a `source` (`nats`/`osdp`), so a
@@ -619,24 +622,24 @@ against physical hardware. See [Hardware & Readers](hardware.md).
 ## 8. Policy KV (`ACC_POLICY`)
 
 One key per record, `<prefix><natural-key>`. Cross-references are stored as
-stable **codes** (or credential value or cardholder id), never PocketBase ids,
+stable **codes** (or a credential value), never PocketBase ids,
 so keys and values are human-readable and self-contained. `accessd`'s mirror is
 the only writer; controllers are read-only watchers.
 
 | Key | Value shape |
 | :--- | :--- |
-| `location.{code}` | `{"code","name","timezone","faiSuppress","holidayCalendars":["<calendar code>"]?}` |
-| `sched.{code}` | `{"code","windows":[{"days":[1..7],"start":"HH:MM","end":"HH:MM"}],"observeHolidays"}` |
-| `portal.{code}` | `{"code","type","location","posture","pulseSeconds",`<br>`"autoPosture"?,"autoSchedule"?,`<br>`"controller"?,"lockRelay"?,"dpsInput"?,"rexInput"?,"heldOpenSeconds"?,"readerAddress"?,`<br>`"dpsContact"?,"rexContact"?,"lockType"?,"rexUnlock"?,`<br>`"area"?,"disarmOnGrant"?}` |
+| `location.{code}` | `{"code","name","timezone","fai_suppress","holiday_calendar_codes":["<calendar code>"]?}` |
+| `sched.{code}` | `{"code","windows":[{"days":[1..7],"start":"HH:MM","end":"HH:MM"}],"observe_holidays"}` |
+| `portal.{code}` | `{"code","type","location","posture","pulse_seconds",`<br>`"auto_posture"?,"auto_schedule_code"?,`<br>`"controller_code"?,"lock_relay"?,"dps_input"?,"rex_input"?,"held_open_seconds"?,"reader_address"?,`<br>`"dps_contact"?,"rex_contact"?,"lock_type"?,"rex_unlock"?,`<br>`"area_code"?,"disarm_on_grant"?}` |
 | `controller.{code}` | `{"code","name","location","model"}` |
-| `holiday.{pbid}` | `{"calendar":"<calendar code>","date":"YYYY-MM-DD","recurring"}` |
-| `group.{code}` | `{"code","portals":["<portal code>"],"schedule":"<sched code>",`<br>`"areas":["<area code>"]?,"auxOutputs":["<output code>"]?,"areaRights":["arm"\|"disarm"]?}` |
-| `role.{code}` | `{"code","groups":["<group code>"]}` |
-| `user.{pbid}` | `{"id","status","roles":["<role code>"]}` |
-| `cred.{value}` | `{"value","user":"<cardholder pbid>","status","validFrom"?,"validUntil"?}` |
-| `auxin.{code}` | `{"code","location","controller"?,"inputIndex"?,"contact"?,"area"?,"pointType"?}` |
-| `auxout.{code}` | `{"code","location","controller"?,"relayIndex"?,"pulseSeconds"?}` |
-| `area.{code}` | `{"code","name"?,"location","arm"?,"armOverride"?,"autoArm"?,"autoSchedule"?}` |
+| `holiday.{pbid}` | `{"calendar_code":"<calendar code>","date":"YYYY-MM-DD","recurring"}` |
+| `group.{code}` | `{"code","portal_codes":["<portal code>"],"schedule_code":"<sched code>",`<br>`"area_codes":["<area code>"]?,"aux_output_codes":["<output code>"]?,"area_rights":["arm"\|"disarm"]?}` |
+| `role.{code}` | `{"code","group_codes":["<group code>"]}` |
+| `user.{code}` | `{"code","status","role_codes":["<role code>"]}` |
+| `cred.{value}` | `{"value","user_code":"<cardholder code>","status","valid_from"?,"valid_until"?}` |
+| `auxin.{code}` | `{"code","location","controller_code"?,"input_index"?,"contact"?,"area_code"?,"point_type"?}` |
+| `auxout.{code}` | `{"code","location","controller_code"?,"relay_index"?,"pulse_seconds"?}` |
+| `area.{code}` | `{"code","name"?,"location","arm"?,"arm_override"?,"auto_arm"?,"auto_schedule_code"?}` |
 
 Eventual consistency is fail-safe. An unknown credential, a reference to a
 not-yet-synced role, group or schedule, or no policy at all each result in
@@ -650,9 +653,9 @@ bytes already match the stored value, so a no-op edit wakes no controller.
 ### Access group targets
 
 An access group grants **three independent kinds of target** under its one
-schedule: portals, `areas` (arm/disarm) and `auxOutputs`. An absent or empty
+schedule: `portal_codes`, `area_codes` (arm/disarm) and `aux_output_codes`. An absent or empty
 list grants nothing of that kind, so a doors-only group is the common zero
-case. `areaRights` names which arm actions `areas` is granted for. **An empty
+case. `area_rights` names which arm actions `area_codes` is granted for. **An empty
 or absent list grants neither**, because arming and disarming are separate
 rights (disarming turns intrusion detection off). See `policy.DecideArea` and
 `DecideOutput` in [Decision](#non-portal-targets), which are pure siblings of
@@ -696,10 +699,9 @@ them.
 - `days` are ISO weekdays (1=Mon … 7=Sun). `start`/`end` are local wall-clock
   `HH:MM` (`24:00` allowed as end-of-day). `end <= start` means the window
   crosses midnight.
-- `user.{pbid}` and `cred.{value}.user` are the only places a PocketBase id is
-  a *reference*: the cardholder id is the credential→user join key.
-  `holiday.{pbid}` is also keyed by id, since a holiday has no natural code,
-  but nothing references it.
+- `cred.{value}.user_code` is the credential→user join key.
+- `holiday.{pbid}` is the only key with a PocketBase id, since a holiday has no
+  natural code. Nothing references it.
 - A credential `value` is a KV key segment, so it must match
   `policykv.CredentialValuePattern`: the NATS KV key charset `-/_=.a-zA-Z0-9`,
   not ending in `.`. Unlike a code it may contain `.`, since it never appears
@@ -708,7 +710,7 @@ them.
   never mirrored.
 - A missing `posture` mirrors as `secure`. A missing user or credential
   `status` mirrors as `active`.
-- `validFrom`/`validUntil` are optional RFC 3339 credential bounds. The
+- `valid_from`/`valid_until` are optional RFC 3339 credential bounds. The
   controller parses them once on apply. A present but unparseable bound drops
   the credential (fail closed).
 - The credentials collection's `type` (`generic`/`wiegand`/`pin`/`mobile`) is
@@ -717,12 +719,12 @@ them.
 
 ### Holidays
 
-`observeHolidays` (default true) closes every window of that schedule on a
+`observe_holidays` (default true) closes every window of that schedule on a
 holiday observed by the evaluated portal's location. It is stored inverted as
 `schedules.ignore_holidays`, so the safe default holds for any record.
 
 Holidays are grouped into **calendars**. A `holiday` belongs to one calendar,
-and a location observes a set of them (`location.holidayCalendars`), so one
+and a location observes a set of them (`location.holiday_calendar_codes`), so one
 shared "Christmas" serves many sites. The controller unions a location's
 observed calendars into its holiday set, so the same date can close schedules
 at every site that observes the calendar. The `holiday_calendars` collection
@@ -733,16 +735,16 @@ every year.
 
 ### Scheduled posture and arm
 
-`autoPosture` + `autoSchedule` are **scheduled posture**. While the schedule's
-window is open, the controller adopts `autoPosture` (any posture, e.g.
+`auto_posture` + `auto_schedule_code` are **scheduled posture**. While the schedule's
+window is open, the controller adopts `auto_posture` (any posture, e.g.
 `unlocked` for auto-unlock or `lockdown` for an overnight lock) instead of the
 standing `posture`. A runtime command override still beats both. The two are
 written together or not at all; the mirror drops a half-configured pair. Like
 the hardware fields, they are resolved by the controller, never by the pure
 `policy.Decide`.
 
-An area's `autoArm` + `autoSchedule` follow the same both-or-neither rule.
-`arm` (standing) and `armOverride` take `armed`/`disarmed`; empty means
+An area's `auto_arm` + `auto_schedule_code` follow the same both-or-neither rule.
+`arm` (standing) and `arm_override` take `armed`/`disarmed`; empty means
 disarmed and no override respectively.
 
 ### Hardware binding
@@ -750,18 +752,18 @@ disarmed and no override respectively.
 A portal's hardware binding (the `?`-marked fields, omitted when unset) is
 **central state**, carried in policy so a box is stateless and swappable:
 
-- `controller` is the code of the edge box that drives the portal.
-- `lockRelay`/`dpsInput`/`rexInput` are *logical* relay and input indices on
+- `controller_code` is the edge box that drives the portal.
+- `lock_relay`/`dps_input`/`rex_input` are *logical* relay and input indices on
   that box.
-- `heldOpenSeconds` is the held-open (DOTL) threshold.
-- `readerAddress` is the reader's OSDP PD address on the box's RS485 bus (used
+- `held_open_seconds` is the held-open (DOTL) threshold.
+- `reader_address` is the reader's OSDP PD address on the box's RS485 bus (used
   when `controller.reader` is `osdp` or `both`). It is also the per-portal OSDP
   enable: `>= 0` is a reader at that PD address (0 is the single-reader case),
   and `-1` is NATS-only. The UI writes `-1` when a portal's OSDP reader is off.
 
 The box maps the logical indices to physical lines through its `model`'s
 hardware profile (`internal/drivers/hardware`). The indices and
-`controller`/`model` are read only by the controller's PortalManager and
+`controller_code`/`model` are read only by the controller's PortalManager and
 runtime, never by the pure `policy.Decide`.
 
 ### Wiring sense
@@ -771,14 +773,14 @@ the board's electrical polarity (which lives in the model profile). The
 controller folds them onto that polarity when it arms each line. Like the
 indices, they are controller-only and never seen by `policy.Decide`.
 
-- `dpsContact`/`rexContact` are the contact type, `"nc"` or `"no"`. Empty is
+- `dps_contact`/`rex_contact` are the contact type, `"nc"` or `"no"`. Empty is
   the common default: a DPS is normally **closed** when the door is shut, and a
   REX is normally **open** (closed when pressed). The non-default value inverts
   how a contact edge is read.
-- `lockType` is `"strike"` (empty or default; fail-secure, energize to unlock)
+- `lock_type` is `"strike"` (empty or default; fail-secure, energize to unlock)
   or `"maglock"` (fail-safe, energize to lock, so the relay idles energized and
   releases on power loss). A maglock inverts the lock relay's drive sense.
-- `rexUnlock` (default false) makes a REX press also pulse the strike for
+- `rex_unlock` (default false) makes a REX press also pulse the strike for
   electric egress, not just shunt the forced alarm.
 - `aux_input.contact` is the same `"nc"`/`"no"` sense (default normally-open).
 
@@ -804,10 +806,10 @@ projection row.
 
 | Key | Value shape |
 | :--- | :--- |
-| `portal.{code}` | `{"code","location","controller","door":"open"\|"closed"\|"unknown","posture","source":"standing"\|"scheduled"\|"override","held","updatedAt"}` |
-| `auxin.{code}` | `{"code","location","controller","active","updatedAt"}` |
-| `auxout.{code}` | `{"code","location","controller","energized","updatedAt"}` |
-| `area.{controller}.{code}` | `{"code","location","controller","arm":"armed"\|"disarmed","source":"standing"\|"scheduled"\|"override","peers":["<controller code>"],"updatedAt"}` |
+| `portal.{code}` | `{"code","location","controller_code","door":"open"\|"closed"\|"unknown","posture","source":"standing"\|"scheduled"\|"override","held","updated_at"}` |
+| `auxin.{code}` | `{"code","location","controller_code","active","updated_at"}` |
+| `auxout.{code}` | `{"code","location","controller_code","energized","updated_at"}` |
+| `area.{controller}.{code}` | `{"code","location","controller_code","arm":"armed"\|"disarmed","source":"standing"\|"scheduled"\|"override","peer_controller_codes":["<controller code>"],"updated_at"}` |
 
 ### Portal fields
 
@@ -827,19 +829,19 @@ projection row.
 ### Area shadows
 
 The area key is **compound**: one shadow per participating controller for the
-same area. `code`/`controller` come from the value, not the key.
+same area. `code`/`controller_code` come from the value, not the key.
 
-`peers` is the full participant set (every controller with a member aux input
-**or portal** in the area), so the console has a **denominator**:
+`peer_controller_codes` is the full participant set (every controller with a
+member aux input **or portal** in the area), so the console has a **denominator**:
 
 - **armed** only when *every* peer reports armed;
 - **partial/arming** if a peer disagrees or has not reported (e.g. it was
   offline at arm time and converges on reconnect);
 - **disarmed** when all peers report disarmed.
 
-The area shadow's `source` is the arm-state's provenance (`armOverride`,
-scheduled `autoArm`, or standing `arm`), the same three words as posture. It
-reaches the event stream as the arm-transition event's `armSource`.
+The area shadow's `source` is the arm-state's provenance (`arm_override`,
+scheduled `auto_arm`, or standing `arm`), the same three words as posture. It
+reaches the event stream as the arm-transition event's `arm_source`.
 
 ---
 
@@ -856,8 +858,8 @@ contract, and **deny-overrides come first**:
    consulted); `secure` → continue. Any other (unknown or empty) posture fails
    closed as `deny_point_disabled`.
 3. Credential/user: unknown credential → `deny_unknown_credential`; non-active
-   credential → `deny_revoked`; before `validFrom` → `deny_not_yet_valid`;
-   after `validUntil` → `deny_expired`; unknown or non-active user →
+   credential → `deny_revoked`; before `valid_from` → `deny_not_yet_valid`;
+   after `valid_until` → `deny_expired`; unknown or non-active user →
    `deny_revoked`.
 4. Grant: walk the user's roles → access groups. A group that contains this
    portal **and** whose schedule window is open now (and the day is not a
@@ -866,8 +868,8 @@ contract, and **deny-overrides come first**:
    → `deny_no_access`.
 
 The controller, not `Decide`, resolves the effective posture fed to step 2: a
-runtime command override, else scheduled posture (`autoPosture` while
-`autoSchedule` is open), else the standing `posture`.
+runtime command override, else scheduled posture (`auto_posture` while
+`auto_schedule_code` is open), else the standing `posture`.
 
 The ESP32 board denies every tap with `deny_no_time`, before step 1, until it
 knows the time: a schedule or a credential's dates cannot be judged without it.
@@ -943,7 +945,7 @@ arm/disarm split: `deny_unknown_output` → the ladder → `allow_output_grant` 
 | Added reason codes | `allow_area_grant` · `allow_output_grant` · `deny_unknown_area` · `deny_unknown_output` · `deny_no_area_right` |
 
 `deny_no_area_right` is distinct from `deny_no_access`. It marks a group with
-areas chosen and `areaRights` left empty: a misconfiguration an operator can
+areas chosen and `area_rights` left empty: a misconfiguration an operator can
 fix, not an access decision.
 
 Neither function reads an area's **arm-state**. Authorizing a change is pure;
@@ -976,9 +978,9 @@ Each event subject maps to a row:
 | Column | Source |
 | :--- | :--- |
 | `location`, `type`, `portal`, `kind` | Parsed from the subject (`kind` ∈ `tap`/`state`/`alarm`/`fire`) |
-| `user`, `allow`, `reason`, `ts` | The matching body fields. `user` is the cardholder id for a credential decision, or the issuing actor for a command grant (an operator email or `badge:<cardholderId>`) |
+| `user_code`, `actor`, `allow`, `reason`, `ts` | The matching body fields. `user_code` is the cardholder whose card or badge it was. `actor` is the record id of the operator who sent the command |
 | `credential` | No longer written: no event carries the credential value. Rows projected from earlier releases' `cred` keep it |
-| `user_name` | The cardholder's `name`, resolved from `user` **at projection time**. It is a snapshot, so a later rename or delete does not change who the event was about. Empty when `user` is not a cardholder id (no user, a command actor including `badge:<cardholderId>`, legacy rows); the UI falls back to `user` |
+| `user_name`, `actor_name` | The cardholder's and the operator's `name`, resolved **at projection time**. They are snapshots, so a later rename or delete does not change who the event was about. Empty when no such person is found or they have no name; the UI then shows the code or the id |
 | `source` | Tap body field: **what produced the tap**. `nats`/`osdp` (a reader) or `command`/`badge` (a remote act that never reached a reader). Empty on non-tap and legacy rows. See the warning below |
 | `acknowledged`, `ack_by`, `ack_at` | Operator acknowledgement, set with `POST /api/events/{id}/ack` (the `command` capability) |
 | `stream_seq` | The message's JetStream stream sequence (the idempotency key; 0 on rows projected before it existed) |
@@ -1007,7 +1009,7 @@ exists for any of the newer shapes:
 - For `acc.{location}.evt.fire`, `portal` and `type` are empty and `kind` is
   `fire`.
 - For an area intrusion alarm, `type` is `area`, `portal` is the area code,
-  `kind` is `alarm`, and `payload.type` is `intrusion` (with `payload.point`
+  `kind` is `alarm`, and `payload.type` is `intrusion` (with `payload.point_code`
   naming the tripped aux input or portal).
 - The ack fields live on the projection row. The `stream_seq` dedupe means a
   redelivery or stream replay does not bring back an already-acknowledged row.
@@ -1017,8 +1019,8 @@ exists for any of the newer shapes:
 A **denied badge remote unlock** is emitted by accessd as an ordinary `evt.tap`
 with `allow: false` and `source: badge`, so a person denied at a door produces
 an events row whether they tap a card or press the button. Like every tap
-event it names no credential: the badge tier is identity-based, and `user`
-carries `badge:<cardholderId>`. The badge routes also write an
+event it names no credential: the badge tier is identity-based, and `user_code`
+is the holder's. The badge routes also write an
 `audit_logs` row, which records the API call, a different question.
 
 ---
@@ -1096,8 +1098,8 @@ destination whose purpose is to receive the feed. Configuring the URL is the
 opt-in. Payload:
 
 ```json
-{"type":"forced","kind":"alarm","location":"hq","thing":"lobby-main",
- "thingType":"door","ts":"…","seq":42,"link":"https://…/alarms?seq=42","body":{…}}
+{"type":"forced","kind":"alarm","location_code":"hq","thing_code":"lobby-main",
+ "thing_type":"door","ts":"…","seq":42,"link":"https://…/alarms?seq=42","body":{…}}
 ```
 
 `seq` is stable and unique, so a receiver can deduplicate redeliveries.

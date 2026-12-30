@@ -302,7 +302,7 @@ func recordKey(r *core.Record) (string, error) {
 	case "roles":
 		return naturalKey(policykv.PrefixRole, r.GetString("code"))
 	case "cardholders":
-		return naturalKey(policykv.PrefixUser, r.Id)
+		return naturalKey(policykv.PrefixUser, r.GetString("code"))
 	case "credentials":
 		return naturalKey(policykv.PrefixCred, r.GetString("value"))
 	case "holidays":
@@ -423,7 +423,7 @@ func keyAndValue(app core.App, r *core.Record) (string, []byte, error) {
 		}
 	case "cardholders":
 		payload = policykv.User{
-			ID:     r.Id,
+			Code:   r.GetString("code"),
 			Status: defaultStr(r.GetString("status"), "active"),
 			Roles:  resolveCodes(app, "roles", r.GetStringSlice("roles")),
 		}
@@ -433,7 +433,7 @@ func keyAndValue(app core.App, r *core.Record) (string, []byte, error) {
 		}
 		payload = policykv.Credential{
 			Value:      r.GetString("value"),
-			User:       r.GetString("user"), // cardholder id (relation value as-is)
+			UserCode:   resolveCode(app, "cardholders", r.GetString("user")),
 			Status:     defaultStr(r.GetString("status"), "active"),
 			ValidFrom:  dateRFC3339(r, "valid_from"),
 			ValidUntil: dateRFC3339(r, "valid_until"),

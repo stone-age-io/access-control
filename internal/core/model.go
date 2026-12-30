@@ -208,7 +208,7 @@ func (m *Model) Apply(key string, value []byte) (bool, error) {
 			// The mirror always emits RFC 3339, so an unparseable bound means a
 			// corrupt value. Fail closed: drop the credential entirely (a tap then
 			// reads as deny_unknown_credential) rather than honor a half-parsed one.
-			problem := fmt.Errorf("credential has unparseable validity date (validFrom %q, validUntil %q), dropping (fail closed)",
+			problem := fmt.Errorf("credential has unparseable validity date (valid_from %q, valid_until %q), dropping (fail closed)",
 				w.ValidFrom, w.ValidUntil)
 			if err := m.records.Delete(key); err != nil {
 				problem = fmt.Errorf("%w; and dropping it failed: %v", problem, err)
@@ -560,8 +560,8 @@ func (m *Model) Counts() map[string]int {
 		"holidays":    len(m.holidayRecords),
 		"bindings":    len(m.bindings),
 		"controllers": len(m.controllers),
-		"auxInputs":   len(m.auxInputs),
-		"auxOutputs":  len(m.auxOutputs),
+		"aux_inputs":  len(m.auxInputs),
+		"aux_outputs": len(m.auxOutputs),
 		"areas":       len(m.areas),
 	}
 }

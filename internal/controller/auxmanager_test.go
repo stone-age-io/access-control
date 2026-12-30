@@ -28,7 +28,7 @@ func auxManagerFor(t *testing.T, code string) (*AuxManager, *drivers.MockHardwar
 // and publishes its shadow.
 func TestAuxReconcileArmsAndDrivesOutput(t *testing.T) {
 	am, hw, rt, store, kv := auxManagerFor(t, "ctrl-hq-1")
-	store.apply("auxout.gate-1", []byte(`{"code":"gate-1","location":"hq","controller":"ctrl-hq-1","relayIndex":3,"pulseSeconds":4}`))
+	store.apply("auxout.gate-1", []byte(`{"code":"gate-1","location":"hq","controller_code":"ctrl-hq-1","relay_index":3,"pulse_seconds":4}`))
 	am.reconcile()
 
 	lock, ok := hw.AuxOutputLock("gate-1")
@@ -55,7 +55,7 @@ func TestAuxReconcileArmsAndDrivesOutput(t *testing.T) {
 // Pulse uses the configured default when seconds<=0.
 func TestAuxDriveOutputPulseDefault(t *testing.T) {
 	am, hw, rt, store, _ := auxManagerFor(t, "ctrl-hq-1")
-	store.apply("auxout.gate-1", []byte(`{"code":"gate-1","location":"hq","controller":"ctrl-hq-1","relayIndex":3,"pulseSeconds":4}`))
+	store.apply("auxout.gate-1", []byte(`{"code":"gate-1","location":"hq","controller_code":"ctrl-hq-1","relay_index":3,"pulse_seconds":4}`))
 	am.reconcile()
 	lock, _ := hw.AuxOutputLock("gate-1")
 
@@ -68,7 +68,7 @@ func TestAuxDriveOutputPulseDefault(t *testing.T) {
 // Removing an aux output from policy disarms it.
 func TestAuxReconcileDisarmsOutput(t *testing.T) {
 	am, hw, _, store, _ := auxManagerFor(t, "ctrl-hq-1")
-	store.apply("auxout.gate-1", []byte(`{"code":"gate-1","location":"hq","controller":"ctrl-hq-1","relayIndex":3}`))
+	store.apply("auxout.gate-1", []byte(`{"code":"gate-1","location":"hq","controller_code":"ctrl-hq-1","relay_index":3}`))
 	am.reconcile()
 	if _, ok := hw.AuxOutputLock("gate-1"); !ok {
 		t.Fatal("not armed after reconcile")
@@ -84,7 +84,7 @@ func TestAuxReconcileDisarmsOutput(t *testing.T) {
 // An aux input publishes inactive on arm, then its transition.
 func TestAuxInputArmAndTransition(t *testing.T) {
 	am, _, rt, store, kv := auxManagerFor(t, "ctrl-hq-1")
-	store.apply("auxin.dock-sensor", []byte(`{"code":"dock-sensor","location":"hq","controller":"ctrl-hq-1","inputIndex":5}`))
+	store.apply("auxin.dock-sensor", []byte(`{"code":"dock-sensor","location":"hq","controller_code":"ctrl-hq-1","input_index":5}`))
 	am.reconcile()
 
 	rt.statusWriter.drain(context.Background())

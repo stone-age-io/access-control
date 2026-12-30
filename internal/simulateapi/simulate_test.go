@@ -36,8 +36,8 @@ func grantEntries(t *testing.T) map[string][]byte {
 		policykv.PrefixPortal + "door1": mk(t, policykv.Portal{Code: "door1", Type: "door", Location: "hq", Posture: "secure", PulseSeconds: 5}),
 		policykv.PrefixGroup + "g1":     mk(t, policykv.AccessGroup{Code: "g1", Portals: []string{"door1"}, Schedule: "s1"}),
 		policykv.PrefixRole + "r1":      mk(t, policykv.Role{Code: "r1", Groups: []string{"g1"}}),
-		policykv.PrefixUser + "u1":      mk(t, policykv.User{ID: "u1", Status: "active", Roles: []string{"r1"}}),
-		policykv.PrefixCred + "C1":      mk(t, policykv.Credential{Value: "C1", User: "u1", Status: "active"}),
+		policykv.PrefixUser + "u1":      mk(t, policykv.User{Code: "u1", Status: "active", Roles: []string{"r1"}}),
+		policykv.PrefixCred + "C1":      mk(t, policykv.Credential{Value: "C1", UserCode: "u1", Status: "active"}),
 	}
 }
 

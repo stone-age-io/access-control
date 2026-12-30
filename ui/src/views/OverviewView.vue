@@ -2,7 +2,7 @@
 import { ref, onMounted } from 'vue'
 import { pb } from '@/utils/pb'
 import { formatRelativeTime, formatConstant } from '@/utils/format'
-import { eventKindTone, unackedAlarmFilter } from '@/utils/events'
+import { eventKindTone, eventUser, unackedAlarmFilter } from '@/utils/events'
 import { aggregateArm } from '@/utils/arming'
 import type { AccessEvent, PointStatus } from '@/types/pocketbase'
 import BaseCard from '@/components/ui/BaseCard.vue'
@@ -153,9 +153,9 @@ onMounted(async () => {
               <span v-if="e.portal" class="opacity-60"> / {{ e.portal }}</span>
               <span v-if="e.reason" class="opacity-60"> — {{ formatConstant(e.reason) }}</span>
             </div>
-            <div v-if="e.credential || e.user" class="text-xs opacity-50 truncate">
+            <div v-if="e.credential || eventUser(e)" class="text-xs opacity-50 truncate">
               <span v-if="e.credential" class="font-mono">{{ e.credential }}</span>
-              <span v-if="e.user"> · {{ e.user }}</span>
+              <span v-if="eventUser(e)">{{ e.credential ? ' · ' : '' }}{{ eventUser(e) }}</span>
             </div>
           </div>
           <span class="text-xs opacity-50 whitespace-nowrap">{{ formatRelativeTime(e.ts || e.created) }}</span>

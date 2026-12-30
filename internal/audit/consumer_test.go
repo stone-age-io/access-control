@@ -28,7 +28,7 @@ func newConsumer(t *testing.T) (*Consumer, *tests.TestApp) {
 // (ADR 0010 rule 7).
 func TestRecordFromTap(t *testing.T) {
 	c, app := newConsumer(t)
-	data := []byte(`{"cred":"CARD-001","user":"u_alice","allow":true,"reason":"allow_grant","ts":"2026-01-05T14:00:00Z","source":"osdp"}`)
+	data := []byte(`{"cred":"CARD-001","user_code":"u_alice","allow":true,"reason":"allow_grant","ts":"2026-01-05T14:00:00Z","source":"osdp"}`)
 
 	rec, ok, err := c.recordFrom("acc.hq.evt.door.lobby-main.tap", data)
 	if err != nil || !ok {
@@ -39,8 +39,8 @@ func TestRecordFromTap(t *testing.T) {
 		t.Errorf("subject fields = (%q,%q,%q,%q), want (hq,lobby-main,door,tap)",
 			rec.GetString("location"), rec.GetString("portal"), rec.GetString("type"), rec.GetString("kind"))
 	}
-	if rec.GetString("credential") != "" || rec.GetString("user") != "u_alice" {
-		t.Errorf("credential/user = (%q,%q), want (\"\",u_alice)", rec.GetString("credential"), rec.GetString("user"))
+	if rec.GetString("credential") != "" || rec.GetString("user_code") != "u_alice" {
+		t.Errorf("credential/user_code = (%q,%q), want (\"\",u_alice)", rec.GetString("credential"), rec.GetString("user_code"))
 	}
 	if !rec.GetBool("allow") || rec.GetString("reason") != "allow_grant" {
 		t.Errorf("allow/reason = (%v,%q)", rec.GetBool("allow"), rec.GetString("reason"))
@@ -53,7 +53,7 @@ func TestRecordFromTap(t *testing.T) {
 	if err := app.Save(rec); err != nil {
 		t.Fatalf("save events row: %v", err)
 	}
-	if _, err := app.FindFirstRecordByData("events", "user", "u_alice"); err != nil {
+	if _, err := app.FindFirstRecordByData("events", "user_code", "u_alice"); err != nil {
 		t.Errorf("saved events row not found: %v", err)
 	}
 }
@@ -172,12 +172,10 @@ func TestRecordFromForeignSourceStillProjects(t *testing.T) {
 	}
 }
 
-// A tap whose `user` is a real cardholder id gets that person's name resolved
-// into user_name, while `user` keeps the id. This is what stops the console
-// rendering a 15-character record id where an operator expects a name — the
-// policy wire carries no name (policykv.User is {id, status, roles}), so the
-// edge emits the id and the projection is the only place the two can meet.
-func TestRecordFromTapResolvesUserName(t *testing.T) {
+// A row carries the name beside the identifier: the cardholder's for user_code,
+// and the operator's for actor. The policy wire carries no name, so the projection
+// is the only place the two can meet.
+func TestRecordFromTapResolvesNames(t *testing.T) {
 	c, app := newConsumer(t)
 
 	col, err := app.FindCollectionByNameOrId("cardholders")
@@ -185,44 +183,58 @@ func TestRecordFromTapResolvesUserName(t *testing.T) {
 		t.Fatalf("cardholders: %v", err)
 	}
 	holder := core.NewRecord(col)
-	holder.Set("external_id", "nw-test")
+	holder.Set("code", "9KD-4PX")
 	holder.Set("name", "Ada Lovelace")
 	holder.Set("status", "active")
 	holder.Set("password", "0123456789abcdef")
 	if err := app.Save(holder); err != nil {
 		t.Fatalf("save cardholder: %v", err)
 	}
+	users, err := app.FindCollectionByNameOrId("users")
+	if err != nil {
+		t.Fatalf("users: %v", err)
+	}
+	operator := core.NewRecord(users)
+	operator.Set("name", "Grace Hopper")
+	operator.SetEmail("grace@test.dev")
+	operator.Set("password", "0123456789abcdef")
+	if err := app.Save(operator); err != nil {
+		t.Fatalf("save operator: %v", err)
+	}
 
-	data := []byte(`{"cred":"CARD-001","user":"` + holder.Id + `","allow":false,"reason":"deny_no_access","ts":"2026-01-05T14:00:00Z"}`)
-	rec, ok, err := c.recordFrom("acc.hq.evt.door.lobby-main.tap", data)
-	if err != nil || !ok {
-		t.Fatalf("recordFrom: ok=%v err=%v", ok, err)
-	}
-	if got := rec.GetString("user"); got != holder.Id {
-		t.Errorf("user = %q, want the id %q — the join key must survive", got, holder.Id)
-	}
-	if got := rec.GetString("user_name"); got != "Ada Lovelace" {
-		t.Errorf("user_name = %q, want %q", got, "Ada Lovelace")
-	}
-	if err := app.Save(rec); err != nil {
-		t.Fatalf("save events row: %v", err)
+	for _, tc := range []struct{ field, id, nameField, name string }{
+		{"user_code", "9KD-4PX", "user_name", "Ada Lovelace"},
+		{"actor", operator.Id, "actor_name", "Grace Hopper"},
+	} {
+		data := []byte(`{"` + tc.field + `":"` + tc.id + `","allow":true,"reason":"allow_command_grant","ts":"2026-01-05T14:00:00Z"}`)
+		rec, ok, err := c.recordFrom("acc.hq.evt.door.lobby-main.tap", data)
+		if err != nil || !ok {
+			t.Fatalf("recordFrom: ok=%v err=%v", ok, err)
+		}
+		if got := rec.GetString(tc.field); got != tc.id {
+			t.Errorf("%s = %q, want %q", tc.field, got, tc.id)
+		}
+		if got := rec.GetString(tc.nameField); got != tc.name {
+			t.Errorf("%s = %q, want %q", tc.nameField, got, tc.name)
+		}
+		if err := app.Save(rec); err != nil {
+			t.Fatalf("save events row: %v", err)
+		}
 	}
 }
 
-// Everything that is not a cardholder id leaves user_name empty and still
-// projects. These are ordinary shapes, not errors: a deny_unknown_credential
-// tap has no user at all, an operator command's actor is not a cardholder, and
-// a deleted holder's id resolves to nothing. The UI falls back to `user`.
+// A code that no cardholder has leaves user_name empty and still projects. These
+// are ordinary shapes, not errors: a deny_unknown_credential tap has no user at
+// all, and a deleted holder's code resolves to nothing. The UI falls back to it.
 func TestRecordFromTapUnresolvableUserStillProjects(t *testing.T) {
 	c, app := newConsumer(t)
 
 	for _, tc := range []struct{ name, user string }{
 		{"no user at all", ""},
-		{"command actor", "badge:some-cardholder"},
-		{"deleted or unknown id", "zzzzzzzzzzzzzzz"},
+		{"deleted holder", "ZZZ-ZZZ"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			data := []byte(`{"cred":"CARD-999","user":"` + tc.user + `","allow":false,"reason":"deny_unknown_credential","ts":"2026-01-05T14:00:00Z"}`)
+			data := []byte(`{"cred":"CARD-999","user_code":"` + tc.user + `","allow":false,"reason":"deny_unknown_credential","ts":"2026-01-05T14:00:00Z"}`)
 			rec, ok, err := c.recordFrom("acc.hq.evt.door.lobby-main.tap", data)
 			if err != nil || !ok {
 				t.Fatalf("recordFrom: ok=%v err=%v", ok, err)
@@ -230,8 +242,8 @@ func TestRecordFromTapUnresolvableUserStillProjects(t *testing.T) {
 			if got := rec.GetString("user_name"); got != "" {
 				t.Errorf("user_name = %q, want empty", got)
 			}
-			if got := rec.GetString("user"); got != tc.user {
-				t.Errorf("user = %q, want %q passed through untouched", got, tc.user)
+			if got := rec.GetString("user_code"); got != tc.user {
+				t.Errorf("user_code = %q, want %q passed through untouched", got, tc.user)
 			}
 			if err := app.Save(rec); err != nil {
 				t.Fatalf("save events row: %v", err)

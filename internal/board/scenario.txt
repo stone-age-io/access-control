@@ -20,21 +20,21 @@
 > start BOX1 hq
 > now - 1
 > inputs 1
-> put location.hq {"code":"hq","name":"HQ","timezone":"America/New_York","faiSuppress":true}
-> put sched.days {"code":"days","windows":[{"days":[1,2,3,4,5],"start":"08:00","end":"18:00"}],"observeHolidays":false}
-> put portal.front {"code":"front","type":"door","location":"hq","posture":"secure","pulseSeconds":5,"controller":"BOX1","lockRelay":1,"dpsInput":1,"rexInput":2,"heldOpenSeconds":30,"rexUnlock":true,"area":"floor","readerAddress":-1}
-> put portal.side {"code":"side","type":"door","location":"hq","posture":"secure","pulseSeconds":3,"autoPosture":"unlocked","autoSchedule":"days","controller":"BOX1","lockRelay":2,"lockType":"maglock","readerAddress":-1}
-> put portal.other {"code":"other","type":"door","location":"hq","posture":"secure","controller":"BOX2","lockRelay":1,"readerAddress":-1}
-> put portal.clash {"code":"clash","type":"door","location":"hq","posture":"secure","controller":"BOX1","lockRelay":9,"readerAddress":-1}
-> put auxout.gate {"code":"gate","location":"hq","controller":"BOX1","relayIndex":3,"pulseSeconds":2}
-> put auxin.motion {"code":"motion","location":"hq","controller":"BOX1","inputIndex":3,"area":"floor","pointType":"intrusion"}
-> put auxin.case {"code":"case","location":"hq","controller":"BOX1","inputIndex":4,"area":"floor","pointType":"tamper_24h"}
-> put auxin.panel {"code":"panel","location":"hq","controller":"BOX1","inputIndex":5,"pointType":"fire"}
+> put location.hq {"code":"hq","name":"HQ","timezone":"America/New_York","fai_suppress":true}
+> put sched.days {"code":"days","windows":[{"days":[1,2,3,4,5],"start":"08:00","end":"18:00"}],"observe_holidays":false}
+> put portal.front {"code":"front","type":"door","location":"hq","posture":"secure","pulse_seconds":5,"controller_code":"BOX1","lock_relay":1,"dps_input":1,"rex_input":2,"held_open_seconds":30,"rex_unlock":true,"area_code":"floor","reader_address":-1}
+> put portal.side {"code":"side","type":"door","location":"hq","posture":"secure","pulse_seconds":3,"auto_posture":"unlocked","auto_schedule_code":"days","controller_code":"BOX1","lock_relay":2,"lock_type":"maglock","reader_address":-1}
+> put portal.other {"code":"other","type":"door","location":"hq","posture":"secure","controller_code":"BOX2","lock_relay":1,"reader_address":-1}
+> put portal.clash {"code":"clash","type":"door","location":"hq","posture":"secure","controller_code":"BOX1","lock_relay":9,"reader_address":-1}
+> put auxout.gate {"code":"gate","location":"hq","controller_code":"BOX1","relay_index":3,"pulse_seconds":2}
+> put auxin.motion {"code":"motion","location":"hq","controller_code":"BOX1","input_index":3,"area_code":"floor","point_type":"intrusion"}
+> put auxin.case {"code":"case","location":"hq","controller_code":"BOX1","input_index":4,"area_code":"floor","point_type":"tamper_24h"}
+> put auxin.panel {"code":"panel","location":"hq","controller_code":"BOX1","input_index":5,"point_type":"fire"}
 > put area.floor {"code":"floor","location":"hq","arm":"disarmed"}
-> put group.staff {"code":"staff","portals":["front"],"schedule":"days"}
-> put role.staff {"code":"staff","groups":["staff"]}
-> put user.u1 {"id":"u1","status":"active","roles":["staff"]}
-> put cred.CARD1 {"value":"CARD1","user":"u1","status":"active"}
+> put group.staff {"code":"staff","portal_codes":["front"],"schedule_code":"days"}
+> put role.staff {"code":"staff","group_codes":["staff"]}
+> put user.u1 {"code":"u1","status":"active","role_codes":["staff"]}
+> put cred.CARD1 {"value":"CARD1","user_code":"u1","status":"active"}
 
 # Nothing is armed until a tick. The time is not known, so nothing is unlocked.
 > tick
@@ -46,14 +46,14 @@
 # Without the time: every tap is denied, commands are refused, the exit works,
 # and the tamper switch alarms.
 > msg acc.hq.tap.door.front CARD1
-= publish acc.hq.evt.door.front.tap {"user":"","allow":false,"reason":"deny_no_time","ts":"","source":"nats"}
+= publish acc.hq.evt.door.front.tap {"allow":false,"reason":"deny_no_time","ts":"","source":"nats"}
 > msg acc.hq.cmd.door.front.grant {"seconds":1,"actor":"op"}
 = log refused grant for front: no whole policy, or the time is not known
 > inputs 12
 = pulse 1 5
 > inputs 1
 > inputs 14
-= publish acc.hq.evt.area.floor.alarm {"point":"case","ts":"","type":"intrusion"}
+= publish acc.hq.evt.area.floor.alarm {"point_code":"case","ts":"","type":"intrusion"}
 > inputs 1
 
 # A whole policy: relays that nothing uses are let go.
@@ -71,27 +71,27 @@
 # The time arrives: Tuesday 2027-01-05 14:00 UTC, 09:00 in New York. The side
 # door's schedule is open, so its maglock is released. Status goes out.
 > now 1799157600 10
-= status auxin.case {"code":"case","location":"hq","controller":"BOX1","active":false,"updatedAt":"2027-01-05T14:00:00Z"}
-= status auxin.motion {"code":"motion","location":"hq","controller":"BOX1","active":false,"updatedAt":"2027-01-05T14:00:00Z"}
-= status auxin.panel {"code":"panel","location":"hq","controller":"BOX1","active":false,"updatedAt":"2027-01-05T14:00:00Z"}
-= status auxout.gate {"code":"gate","location":"hq","controller":"BOX1","energized":false,"updatedAt":"2027-01-05T14:00:00Z"}
+= status auxin.case {"code":"case","location":"hq","controller_code":"BOX1","active":false,"updated_at":"2027-01-05T14:00:00Z"}
+= status auxin.motion {"code":"motion","location":"hq","controller_code":"BOX1","active":false,"updated_at":"2027-01-05T14:00:00Z"}
+= status auxin.panel {"code":"panel","location":"hq","controller_code":"BOX1","active":false,"updated_at":"2027-01-05T14:00:00Z"}
+= status auxout.gate {"code":"gate","location":"hq","controller_code":"BOX1","energized":false,"updated_at":"2027-01-05T14:00:00Z"}
 > tick
 = hold 2 on
-= status area.BOX1.floor {"code":"floor","location":"hq","controller":"BOX1","arm":"disarmed","source":"standing","peers":["BOX1"],"updatedAt":"2027-01-05T14:00:00Z"}
-= status portal.front {"code":"front","location":"hq","controller":"BOX1","door":"unknown","posture":"secure","source":"standing","held":false,"updatedAt":"2027-01-05T14:00:00Z"}
-= status portal.side {"code":"side","location":"hq","controller":"BOX1","door":"unknown","posture":"unlocked","source":"scheduled","held":false,"updatedAt":"2027-01-05T14:00:00Z"}
+= status area.BOX1.floor {"code":"floor","location":"hq","controller_code":"BOX1","arm":"disarmed","source":"standing","peer_controller_codes":["BOX1"],"updated_at":"2027-01-05T14:00:00Z"}
+= status portal.front {"code":"front","location":"hq","controller_code":"BOX1","door":"unknown","posture":"secure","source":"standing","held":false,"updated_at":"2027-01-05T14:00:00Z"}
+= status portal.side {"code":"side","location":"hq","controller_code":"BOX1","door":"unknown","posture":"unlocked","source":"scheduled","held":false,"updated_at":"2027-01-05T14:00:00Z"}
 
 # A good card, then the door is used. An unknown card. Another board's door.
 > msg acc.hq.tap.door.front {"cred":"CARD1"}
-= publish acc.hq.evt.door.front.tap {"user":"u1","allow":true,"reason":"allow_grant","ts":"2027-01-05T14:00:00Z","source":"nats"}
+= publish acc.hq.evt.door.front.tap {"user_code":"u1","allow":true,"reason":"allow_grant","ts":"2027-01-05T14:00:00Z","source":"nats"}
 = pulse 1 5
 > now 1799157603 13
 > inputs -
-= status portal.front {"code":"front","location":"hq","controller":"BOX1","door":"open","posture":"secure","source":"standing","held":false,"updatedAt":"2027-01-05T14:00:03Z"}
+= status portal.front {"code":"front","location":"hq","controller_code":"BOX1","door":"open","posture":"secure","source":"standing","held":false,"updated_at":"2027-01-05T14:00:03Z"}
 > inputs 1
-= status portal.front {"code":"front","location":"hq","controller":"BOX1","door":"closed","posture":"secure","source":"standing","held":false,"updatedAt":"2027-01-05T14:00:03Z"}
+= status portal.front {"code":"front","location":"hq","controller_code":"BOX1","door":"closed","posture":"secure","source":"standing","held":false,"updated_at":"2027-01-05T14:00:03Z"}
 > msg acc.hq.tap.door.front NOPE
-= publish acc.hq.evt.door.front.tap {"user":"","allow":false,"reason":"deny_unknown_credential","ts":"2027-01-05T14:00:03Z","source":"nats"}
+= publish acc.hq.evt.door.front.tap {"allow":false,"reason":"deny_unknown_credential","ts":"2027-01-05T14:00:03Z","source":"nats"}
 > msg acc.hq.tap.door.other CARD1
 > msg acc.hq.tap.gate.front CARD1
 
@@ -102,20 +102,20 @@
 > inputs 1
 > now 1799157622 32
 > inputs -
-= status portal.front {"code":"front","location":"hq","controller":"BOX1","door":"open","posture":"secure","source":"standing","held":false,"updatedAt":"2027-01-05T14:00:22Z"}
+= status portal.front {"code":"front","location":"hq","controller_code":"BOX1","door":"open","posture":"secure","source":"standing","held":false,"updated_at":"2027-01-05T14:00:22Z"}
 > now 1799157650 60
 > tick
 > now 1799157652 62
 > tick
 = publish acc.hq.evt.door.front.alarm {"ts":"2027-01-05T14:00:52Z","type":"held"}
-= status portal.front {"code":"front","location":"hq","controller":"BOX1","door":"open","posture":"secure","source":"standing","held":true,"updatedAt":"2027-01-05T14:00:52Z"}
+= status portal.front {"code":"front","location":"hq","controller_code":"BOX1","door":"open","posture":"secure","source":"standing","held":true,"updated_at":"2027-01-05T14:00:52Z"}
 > inputs 1
 = publish acc.hq.evt.door.front.alarm {"ts":"2027-01-05T14:00:52Z","type":"held_clear"}
-= status portal.front {"code":"front","location":"hq","controller":"BOX1","door":"closed","posture":"secure","source":"standing","held":false,"updatedAt":"2027-01-05T14:00:52Z"}
+= status portal.front {"code":"front","location":"hq","controller_code":"BOX1","door":"closed","posture":"secure","source":"standing","held":false,"updated_at":"2027-01-05T14:00:52Z"}
 
 # A grant that nobody uses.
-> msg acc.hq.cmd.door.front.grant {"seconds":7,"actor":"badge:u1","source":"badge"}
-= publish acc.hq.evt.door.front.tap {"user":"badge:u1","allow":true,"reason":"allow_command_grant","ts":"2027-01-05T14:00:52Z","source":"badge"}
+> msg acc.hq.cmd.door.front.grant {"seconds":7,"user_code":"u1","source":"badge"}
+= publish acc.hq.evt.door.front.tap {"user_code":"u1","allow":true,"reason":"allow_command_grant","ts":"2027-01-05T14:00:52Z","source":"badge"}
 = pulse 1 7
 > now 1799157670 80
 > tick
@@ -126,15 +126,15 @@
 > msg acc.hq.cmd.door.side.posture {"posture":"lockdown","actor":"op","reason":"drill"}
 = hold 2 off
 = publish acc.hq.evt.door.side.state {"posture":"lockdown","actor":"op","reason":"drill","ts":"2027-01-05T14:01:10Z"}
-= status portal.side {"code":"side","location":"hq","controller":"BOX1","door":"unknown","posture":"lockdown","source":"override","held":false,"updatedAt":"2027-01-05T14:01:10Z"}
+= status portal.side {"code":"side","location":"hq","controller_code":"BOX1","door":"unknown","posture":"lockdown","source":"override","held":false,"updated_at":"2027-01-05T14:01:10Z"}
 > msg acc.hq.cmd.door.side.grant {"actor":"op"}
-= publish acc.hq.evt.door.side.tap {"user":"op","allow":false,"reason":"deny_lockdown","ts":"2027-01-05T14:01:10Z","source":"command"}
+= publish acc.hq.evt.door.side.tap {"actor":"op","allow":false,"reason":"deny_lockdown","ts":"2027-01-05T14:01:10Z","source":"command"}
 > msg acc.hq.cmd.door.side.posture {"posture":"open-sesame","actor":"op"}
 = log posture command for side with an unknown posture
 > msg acc.hq.cmd.door.side.posture {"posture":"clear","actor":"op"}
 = hold 2 on
 = publish acc.hq.evt.door.side.state {"posture":"unlocked","actor":"op","ts":"2027-01-05T14:01:10Z"}
-= status portal.side {"code":"side","location":"hq","controller":"BOX1","door":"unknown","posture":"unlocked","source":"scheduled","held":false,"updatedAt":"2027-01-05T14:01:10Z"}
+= status portal.side {"code":"side","location":"hq","controller_code":"BOX1","door":"unknown","posture":"unlocked","source":"scheduled","held":false,"updated_at":"2027-01-05T14:01:10Z"}
 > msg acc.hq.cmd.door.front.posture not json
 = log bad message on acc.hq.cmd.door.front.posture
 > msg acc.elsewhere.cmd.door.front.posture {"posture":"unlocked"}
@@ -142,65 +142,65 @@
 # The gate.
 > msg acc.hq.cmd.auxout.gate.output {"action":"on","actor":"op"}
 = hold 3 on
-= status auxout.gate {"code":"gate","location":"hq","controller":"BOX1","energized":true,"updatedAt":"2027-01-05T14:01:10Z"}
+= status auxout.gate {"code":"gate","location":"hq","controller_code":"BOX1","energized":true,"updated_at":"2027-01-05T14:01:10Z"}
 > msg acc.hq.cmd.auxout.gate.output {"action":"off","actor":"op"}
 = hold 3 off
-= status auxout.gate {"code":"gate","location":"hq","controller":"BOX1","energized":false,"updatedAt":"2027-01-05T14:01:10Z"}
+= status auxout.gate {"code":"gate","location":"hq","controller_code":"BOX1","energized":false,"updated_at":"2027-01-05T14:01:10Z"}
 > msg acc.hq.cmd.auxout.gate.output {"action":"pulse","actor":"op"}
 = pulse 3 2
 
 # Motion while disarmed, then armed. A forced door in an armed area.
 > inputs 13
-= status auxin.motion {"code":"motion","location":"hq","controller":"BOX1","active":true,"updatedAt":"2027-01-05T14:01:10Z"}
+= status auxin.motion {"code":"motion","location":"hq","controller_code":"BOX1","active":true,"updated_at":"2027-01-05T14:01:10Z"}
 > inputs 1
-= status auxin.motion {"code":"motion","location":"hq","controller":"BOX1","active":false,"updatedAt":"2027-01-05T14:01:10Z"}
-> put area.floor {"code":"floor","location":"hq","arm":"disarmed","armOverride":"armed"}
+= status auxin.motion {"code":"motion","location":"hq","controller_code":"BOX1","active":false,"updated_at":"2027-01-05T14:01:10Z"}
+> put area.floor {"code":"floor","location":"hq","arm":"disarmed","arm_override":"armed"}
 > tick
-= status area.BOX1.floor {"code":"floor","location":"hq","controller":"BOX1","arm":"armed","source":"override","peers":["BOX1"],"updatedAt":"2027-01-05T14:01:10Z"}
+= status area.BOX1.floor {"code":"floor","location":"hq","controller_code":"BOX1","arm":"armed","source":"override","peer_controller_codes":["BOX1"],"updated_at":"2027-01-05T14:01:10Z"}
 > inputs 13
-= publish acc.hq.evt.area.floor.alarm {"point":"motion","ts":"2027-01-05T14:01:10Z","type":"intrusion"}
-= status auxin.motion {"code":"motion","location":"hq","controller":"BOX1","active":true,"updatedAt":"2027-01-05T14:01:10Z"}
+= publish acc.hq.evt.area.floor.alarm {"point_code":"motion","ts":"2027-01-05T14:01:10Z","type":"intrusion"}
+= status auxin.motion {"code":"motion","location":"hq","controller_code":"BOX1","active":true,"updated_at":"2027-01-05T14:01:10Z"}
 > inputs 1
-= status auxin.motion {"code":"motion","location":"hq","controller":"BOX1","active":false,"updatedAt":"2027-01-05T14:01:10Z"}
+= status auxin.motion {"code":"motion","location":"hq","controller_code":"BOX1","active":false,"updated_at":"2027-01-05T14:01:10Z"}
 > now 1799157700 110
 > inputs -
-= publish acc.hq.evt.area.floor.alarm {"point":"front","ts":"2027-01-05T14:01:40Z","type":"intrusion"}
+= publish acc.hq.evt.area.floor.alarm {"point_code":"front","ts":"2027-01-05T14:01:40Z","type":"intrusion"}
 = publish acc.hq.evt.door.front.alarm {"ts":"2027-01-05T14:01:40Z","type":"forced"}
-= status portal.front {"code":"front","location":"hq","controller":"BOX1","door":"open","posture":"secure","source":"standing","held":false,"updatedAt":"2027-01-05T14:01:40Z"}
+= status portal.front {"code":"front","location":"hq","controller_code":"BOX1","door":"open","posture":"secure","source":"standing","held":false,"updated_at":"2027-01-05T14:01:40Z"}
 > inputs 1
-= status portal.front {"code":"front","location":"hq","controller":"BOX1","door":"closed","posture":"secure","source":"standing","held":false,"updatedAt":"2027-01-05T14:01:40Z"}
+= status portal.front {"code":"front","location":"hq","controller_code":"BOX1","door":"closed","posture":"secure","source":"standing","held":false,"updated_at":"2027-01-05T14:01:40Z"}
 
 # Fire: announced, and alarms stay quiet once it is heard back.
 > inputs 15
 = publish acc.hq.evt.fire {"active":true,"ts":"2027-01-05T14:01:40Z"}
-= status auxin.panel {"code":"panel","location":"hq","controller":"BOX1","active":true,"updatedAt":"2027-01-05T14:01:40Z"}
+= status auxin.panel {"code":"panel","location":"hq","controller_code":"BOX1","active":true,"updated_at":"2027-01-05T14:01:40Z"}
 > msg acc.hq.evt.fire {"active":true}
 > inputs 5
-= status portal.front {"code":"front","location":"hq","controller":"BOX1","door":"open","posture":"secure","source":"standing","held":false,"updatedAt":"2027-01-05T14:01:40Z"}
+= status portal.front {"code":"front","location":"hq","controller_code":"BOX1","door":"open","posture":"secure","source":"standing","held":false,"updated_at":"2027-01-05T14:01:40Z"}
 > inputs 15
-= status portal.front {"code":"front","location":"hq","controller":"BOX1","door":"closed","posture":"secure","source":"standing","held":false,"updatedAt":"2027-01-05T14:01:40Z"}
+= status portal.front {"code":"front","location":"hq","controller_code":"BOX1","door":"closed","posture":"secure","source":"standing","held":false,"updated_at":"2027-01-05T14:01:40Z"}
 > inputs 1
 = publish acc.hq.evt.fire {"active":false,"ts":"2027-01-05T14:01:40Z"}
-= status auxin.panel {"code":"panel","location":"hq","controller":"BOX1","active":false,"updatedAt":"2027-01-05T14:01:40Z"}
+= status auxin.panel {"code":"panel","location":"hq","controller_code":"BOX1","active":false,"updated_at":"2027-01-05T14:01:40Z"}
 > msg acc.hq.evt.fire {"active":false}
 
 # Evening: the side door locks by itself.
 > now 1799190060 32470
 > tick
 = hold 2 off
-= status portal.side {"code":"side","location":"hq","controller":"BOX1","door":"unknown","posture":"secure","source":"standing","held":false,"updatedAt":"2027-01-05T23:01:00Z"}
+= status portal.side {"code":"side","location":"hq","controller_code":"BOX1","door":"unknown","posture":"secure","source":"standing","held":false,"updated_at":"2027-01-05T23:01:00Z"}
 
 # The revoked card, and a card deleted.
-> put cred.CARD1 {"value":"CARD1","user":"u1","status":"revoked"}
+> put cred.CARD1 {"value":"CARD1","user_code":"u1","status":"revoked"}
 > msg acc.hq.tap.door.front CARD1
-= publish acc.hq.evt.door.front.tap {"user":"u1","allow":false,"reason":"deny_revoked","ts":"2027-01-05T23:01:00Z","source":"nats"}
+= publish acc.hq.evt.door.front.tap {"user_code":"u1","allow":false,"reason":"deny_revoked","ts":"2027-01-05T23:01:00Z","source":"nats"}
 > del cred.CARD1
 > msg acc.hq.tap.door.front CARD1
-= publish acc.hq.evt.door.front.tap {"user":"","allow":false,"reason":"deny_unknown_credential","ts":"2027-01-05T23:01:00Z","source":"nats"}
+= publish acc.hq.evt.door.front.tap {"allow":false,"reason":"deny_unknown_credential","ts":"2027-01-05T23:01:00Z","source":"nats"}
 
 # Rewired: the front door moves to the gate's relay, which is taken; then the
 # gate goes, and the door gets it.
-> put portal.front {"code":"front","type":"door","location":"hq","posture":"secure","pulseSeconds":5,"controller":"BOX1","lockRelay":3,"dpsInput":1,"readerAddress":-1}
+> put portal.front {"code":"front","type":"door","location":"hq","posture":"secure","pulse_seconds":5,"controller_code":"BOX1","lock_relay":3,"dps_input":1,"reader_address":-1}
 > tick
 = disarm 1
 = log cannot arm portal front: relay 3 is already used by output gate
@@ -211,36 +211,36 @@
 = arm 3 strike
 = disarm 3
 = status auxout.gate
-= status portal.front {"code":"front","location":"hq","controller":"BOX1","door":"unknown","posture":"secure","source":"standing","held":false,"updatedAt":"2027-01-05T23:01:00Z"}
+= status portal.front {"code":"front","location":"hq","controller_code":"BOX1","door":"unknown","posture":"secure","source":"standing","held":false,"updated_at":"2027-01-05T23:01:00Z"}
 
 # What it says about itself.
 > heartbeat
 = publish acc.hq.heartbeat.ctrl.BOX1 {"code":"BOX1","location":"hq","ts":"2027-01-05T23:01:00Z","version":"v1"}
 > health
-= health {"generatedAt":"2027-01-05T23:01:00Z","identity":{"controller":"BOX1","location":"hq","subjectsApp":"acc","driver":"esp32","model":"kincony-f8","reader":"both","startedAt":"2027-01-05T13:59:50Z","uptime":"9h1m10s"},"build":{"goVersion":"","revision":"v1","time":"","modified":false},"board":{"freeRam":1,"lowestRam":2,"freePsram":3,"resetReason":4},"nats":{"connected":true,"url":"nats://test","reconnects":0},"policy":{"synced":true,"state":"synced","syncedAt":"0001-01-01T00:00:00Z","counts":{"areas":1,"auxInputs":3,"auxOutputs":0,"bindings":4,"controllers":0,"credentials":-1,"groups":1,"holidays":0,"portals":4,"roles":1,"schedules":1,"users":-1}},"portals":[{"code":"clash","type":"door","location":"hq","armed":false,"posture":"","source":"","door":"","held":false,"override":"","authOpen":false,"lockRelay":9,"dpsInput":0,"rexInput":0,"heldOpenSeconds":0,"readerAddress":-1,"maglock":false,"dpsInvert":false,"rexInvert":false,"rexUnlock":false},{"code":"front","type":"door","location":"hq","armed":true,"posture":"secure","source":"standing","door":"unknown","held":false,"override":"","authOpen":false,"lockRelay":3,"dpsInput":1,"rexInput":0,"heldOpenSeconds":0,"readerAddress":-1,"maglock":false,"dpsInvert":false,"rexInvert":false,"rexUnlock":false},{"code":"side","type":"door","location":"hq","armed":true,"posture":"secure","source":"standing","door":"unknown","held":false,"override":"","authOpen":false,"lockRelay":2,"dpsInput":0,"rexInput":0,"heldOpenSeconds":0,"readerAddress":-1,"maglock":true,"dpsInvert":false,"rexInvert":false,"rexUnlock":false}],"fire":[],"auxOutputs":[],"auxInputs":[{"code":"case","location":"hq","energized":false,"active":false},{"code":"motion","location":"hq","energized":false,"active":false},{"code":"panel","location":"hq","energized":false,"active":false}],"alarms":[{"at":"2027-01-05T14:01:40Z","portal":"front","kind":"intrusion"},{"at":"2027-01-05T14:01:40Z","portal":"front","kind":"forced"},{"at":"2027-01-05T14:01:10Z","portal":"motion","kind":"intrusion"},{"at":"2027-01-05T14:01:10Z","portal":"front","kind":"no_entry"},{"at":"2027-01-05T14:00:52Z","portal":"front","kind":"held_clear"},{"at":"2027-01-05T14:00:52Z","portal":"front","kind":"held"},{"at":"0001-01-01T00:00:00Z","portal":"case","kind":"intrusion"}]}
+= health {"generated_at":"2027-01-05T23:01:00Z","identity":{"code":"BOX1","location":"hq","subjects_app":"acc","driver":"esp32","model":"kincony-f8","reader":"both","started_at":"2027-01-05T13:59:50Z","uptime":"9h1m10s"},"build":{"go_version":"","revision":"v1","time":"","modified":false},"board":{"free_ram":1,"lowest_ram":2,"free_psram":3,"reset_reason":4},"nats":{"connected":true,"url":"nats://test","reconnects":0},"policy":{"synced":true,"state":"synced","synced_at":"0001-01-01T00:00:00Z","counts":{"areas":1,"aux_inputs":3,"aux_outputs":0,"bindings":4,"controllers":0,"credentials":-1,"groups":1,"holidays":0,"portals":4,"roles":1,"schedules":1,"users":-1}},"portals":[{"code":"clash","type":"door","location":"hq","armed":false,"posture":"","source":"","door":"","held":false,"override":"","auth_open":false,"lock_relay":9,"dps_input":0,"rex_input":0,"held_open_seconds":0,"reader_address":-1,"maglock":false,"dps_invert":false,"rex_invert":false,"rex_unlock":false},{"code":"front","type":"door","location":"hq","armed":true,"posture":"secure","source":"standing","door":"unknown","held":false,"override":"","auth_open":false,"lock_relay":3,"dps_input":1,"rex_input":0,"held_open_seconds":0,"reader_address":-1,"maglock":false,"dps_invert":false,"rex_invert":false,"rex_unlock":false},{"code":"side","type":"door","location":"hq","armed":true,"posture":"secure","source":"standing","door":"unknown","held":false,"override":"","auth_open":false,"lock_relay":2,"dps_input":0,"rex_input":0,"held_open_seconds":0,"reader_address":-1,"maglock":true,"dps_invert":false,"rex_invert":false,"rex_unlock":false}],"fire":[],"aux_outputs":[],"aux_inputs":[{"code":"case","location":"hq","energized":false,"active":false},{"code":"motion","location":"hq","energized":false,"active":false},{"code":"panel","location":"hq","energized":false,"active":false}],"alarms":[{"at":"2027-01-05T14:01:40Z","thing_code":"floor","kind":"intrusion"},{"at":"2027-01-05T14:01:40Z","thing_code":"front","kind":"forced"},{"at":"2027-01-05T14:01:10Z","thing_code":"floor","kind":"intrusion"},{"at":"2027-01-05T14:01:10Z","thing_code":"front","kind":"no_entry"},{"at":"2027-01-05T14:00:52Z","thing_code":"front","kind":"held_clear"},{"at":"2027-01-05T14:00:52Z","thing_code":"front","kind":"held"},{"at":"0001-01-01T00:00:00Z","thing_code":"floor","kind":"intrusion"}]}
 
 # After the outage, every status again, and the delete that was lost. Once
 # sent, it is not sent again: the point may be another board's by then.
 > online
 > resend
-= status area.BOX1.floor {"code":"floor","location":"hq","controller":"BOX1","arm":"armed","source":"override","peers":["BOX1"],"updatedAt":"2027-01-05T14:01:10Z"}
-= status auxin.case {"code":"case","location":"hq","controller":"BOX1","active":false,"updatedAt":"2027-01-05T14:00:00Z"}
-= status auxin.motion {"code":"motion","location":"hq","controller":"BOX1","active":false,"updatedAt":"2027-01-05T14:01:10Z"}
-= status auxin.panel {"code":"panel","location":"hq","controller":"BOX1","active":false,"updatedAt":"2027-01-05T14:01:40Z"}
+= status area.BOX1.floor {"code":"floor","location":"hq","controller_code":"BOX1","arm":"armed","source":"override","peer_controller_codes":["BOX1"],"updated_at":"2027-01-05T14:01:10Z"}
+= status auxin.case {"code":"case","location":"hq","controller_code":"BOX1","active":false,"updated_at":"2027-01-05T14:00:00Z"}
+= status auxin.motion {"code":"motion","location":"hq","controller_code":"BOX1","active":false,"updated_at":"2027-01-05T14:01:10Z"}
+= status auxin.panel {"code":"panel","location":"hq","controller_code":"BOX1","active":false,"updated_at":"2027-01-05T14:01:40Z"}
 = status auxout.gate
-= status portal.front {"code":"front","location":"hq","controller":"BOX1","door":"unknown","posture":"secure","source":"standing","held":false,"updatedAt":"2027-01-05T23:01:00Z"}
-= status portal.side {"code":"side","location":"hq","controller":"BOX1","door":"unknown","posture":"secure","source":"standing","held":false,"updatedAt":"2027-01-05T23:01:00Z"}
+= status portal.front {"code":"front","location":"hq","controller_code":"BOX1","door":"unknown","posture":"secure","source":"standing","held":false,"updated_at":"2027-01-05T23:01:00Z"}
+= status portal.side {"code":"side","location":"hq","controller_code":"BOX1","door":"unknown","posture":"secure","source":"standing","held":false,"updated_at":"2027-01-05T23:01:00Z"}
 
 > resend
-= status area.BOX1.floor {"code":"floor","location":"hq","controller":"BOX1","arm":"armed","source":"override","peers":["BOX1"],"updatedAt":"2027-01-05T14:01:10Z"}
-= status auxin.case {"code":"case","location":"hq","controller":"BOX1","active":false,"updatedAt":"2027-01-05T14:00:00Z"}
-= status auxin.motion {"code":"motion","location":"hq","controller":"BOX1","active":false,"updatedAt":"2027-01-05T14:01:10Z"}
-= status auxin.panel {"code":"panel","location":"hq","controller":"BOX1","active":false,"updatedAt":"2027-01-05T14:01:40Z"}
-= status portal.front {"code":"front","location":"hq","controller":"BOX1","door":"unknown","posture":"secure","source":"standing","held":false,"updatedAt":"2027-01-05T23:01:00Z"}
-= status portal.side {"code":"side","location":"hq","controller":"BOX1","door":"unknown","posture":"secure","source":"standing","held":false,"updatedAt":"2027-01-05T23:01:00Z"}
+= status area.BOX1.floor {"code":"floor","location":"hq","controller_code":"BOX1","arm":"armed","source":"override","peer_controller_codes":["BOX1"],"updated_at":"2027-01-05T14:01:10Z"}
+= status auxin.case {"code":"case","location":"hq","controller_code":"BOX1","active":false,"updated_at":"2027-01-05T14:00:00Z"}
+= status auxin.motion {"code":"motion","location":"hq","controller_code":"BOX1","active":false,"updated_at":"2027-01-05T14:01:10Z"}
+= status auxin.panel {"code":"panel","location":"hq","controller_code":"BOX1","active":false,"updated_at":"2027-01-05T14:01:40Z"}
+= status portal.front {"code":"front","location":"hq","controller_code":"BOX1","door":"unknown","posture":"secure","source":"standing","held":false,"updated_at":"2027-01-05T23:01:00Z"}
+= status portal.side {"code":"side","location":"hq","controller_code":"BOX1","door":"unknown","posture":"secure","source":"standing","held":false,"updated_at":"2027-01-05T23:01:00Z"}
 
 # The front door goes to another board.
-> put portal.front {"code":"front","type":"door","location":"hq","posture":"secure","controller":"BOX2","lockRelay":3,"readerAddress":-1}
+> put portal.front {"code":"front","type":"door","location":"hq","posture":"secure","controller_code":"BOX2","lock_relay":3,"reader_address":-1}
 > tick
 = disarm 3
 = status portal.front
@@ -249,19 +249,19 @@
 # A card reader on RS485, at address 5. A second door cannot have the same one,
 # but keeps its lock. The reader comes online, and reads a card.
 > put sched.always {"code":"always","windows":[{"days":[0,1,2,3,4,5,6],"start":"00:00","end":"23:59"}]}
-> put group.night {"code":"night","portals":["dock"],"schedule":"always"}
-> put role.staff {"code":"staff","groups":["staff","night"]}
-> put cred.0abc1280 {"value":"0abc1280","user":"u1","status":"active"}
-> put portal.dock {"code":"dock","type":"door","location":"hq","posture":"secure","pulseSeconds":4,"controller":"BOX1","lockRelay":4,"readerAddress":5}
+> put group.night {"code":"night","portal_codes":["dock"],"schedule_code":"always"}
+> put role.staff {"code":"staff","group_codes":["staff","night"]}
+> put cred.0abc1280 {"value":"0abc1280","user_code":"u1","status":"active"}
+> put portal.dock {"code":"dock","type":"door","location":"hq","posture":"secure","pulse_seconds":4,"controller_code":"BOX1","lock_relay":4,"reader_address":5}
 > bus -
 > tick
 = arm 4 strike
-= status portal.dock {"code":"dock","location":"hq","controller":"BOX1","door":"unknown","posture":"secure","source":"standing","held":false,"updatedAt":"2027-01-05T23:01:00Z"}
-> put portal.gate {"code":"gate","type":"gate","location":"hq","posture":"secure","controller":"BOX1","lockRelay":5,"readerAddress":5}
+= status portal.dock {"code":"dock","location":"hq","controller_code":"BOX1","door":"unknown","posture":"secure","source":"standing","held":false,"updated_at":"2027-01-05T23:01:00Z"}
+> put portal.gate {"code":"gate","type":"gate","location":"hq","posture":"secure","controller_code":"BOX1","lock_relay":5,"reader_address":5}
 > tick
 = arm 5 strike
 = log cannot arm the reader of gate: address 5 is already used by dock
-= status portal.gate {"code":"gate","location":"hq","controller":"BOX1","door":"unknown","posture":"secure","source":"standing","held":false,"updatedAt":"2027-01-05T23:01:00Z"}
+= status portal.gate {"code":"gate","location":"hq","controller_code":"BOX1","door":"unknown","posture":"secure","source":"standing","held":false,"updated_at":"2027-01-05T23:01:00Z"}
 > bus -
 = rs485 ff5305080004619d99
 > bus 538508000445abdf
@@ -272,7 +272,7 @@
 = rs485 ff530508000660deef
 > now 1799190061 32471
 > bus 53851000065000011a000abc12800c84
-= publish acc.hq.evt.door.dock.tap {"user":"u1","allow":true,"reason":"allow_grant","ts":"2027-01-05T23:01:01Z","source":"osdp"}
+= publish acc.hq.evt.door.dock.tap {"user_code":"u1","allow":true,"reason":"allow_grant","ts":"2027-01-05T23:01:01Z","source":"osdp"}
 = pulse 4 4
 = rs485 ff530508000760efdc
 > bus -
@@ -283,7 +283,7 @@
 
 # A door that moves to another board takes its reader with it, and the other door
 # may have the address.
-> put portal.dock {"code":"dock","type":"door","location":"hq","posture":"secure","controller":"BOX2","lockRelay":4,"readerAddress":5}
+> put portal.dock {"code":"dock","type":"door","location":"hq","posture":"secure","controller_code":"BOX2","lock_relay":4,"reader_address":5}
 > tick
 = disarm 4
 = status portal.dock

@@ -375,7 +375,7 @@ trail is never ambiguous about which authority they used.
 Every badge action, allowed or denied, writes an `audit_logs` row. A **denied**
 remote unlock also emits an ordinary `evt.tap` with `allow: false` and
 `source: badge`, so it lands in `events` beside a denial at a reader. An
-allowed one is the existing `cmd.grant` (actor `badge:<cardholderId>`),
+allowed one is the existing `cmd.grant` (with the holder's `user_code`),
 recorded by the controller's own tap event.
 
 Each badge action also has a **per-record opt-in**, all default false and all
@@ -407,7 +407,7 @@ The two kinds of badge come from different flows:
 | Route | `POST /api/badge/visitors` | none; it is a field update |
 | Creates | the person + a time-bound credential, in one transaction | nothing; the person already exists |
 | Access from | a curated `visitor_preset` role, chosen at mint | the roles already on that cardholder |
-| QR encodes | the credential value (works at a scanner) | the cardholder id (opens nothing) |
+| QR encodes | the credential value (works at a scanner) | the cardholder's record id (opens nothing) |
 | Usual sign-in | emailed one-time code | password |
 | Extending it | **Reissue**: a new pass, the old code revoked | issue or extend a credential |
 | Ending it | **Revoke** (pass dies, person kept; **Check out** does the same on the pass's last day) or **Delete** (both) | untick the checkbox; the credential is untouched |
@@ -517,6 +517,21 @@ querying `cardholders` where `kind = 'visitor'`.
 issued. Roles and effective access are not enough on their own. The cardholder
 page says so where the fix is one click away.
 
+### A person's code
+
+Every cardholder has a **code**, such as `9KD-4PX`. It is made when you add them,
+unless you type one, and it never changes. Events, the policy bucket and exports name
+the person by it, so a new employee number never breaks their history.
+
+- **An employee number goes in External ID.** It is optional, you can change it, and
+  no two people can share one.
+- **A code opens nothing.** It is in every event, so accessd refuses a card whose
+  value is that person's own code.
+- **The same code everywhere.** Give a person one code in every app: **Export** on the
+  Cardholders page writes `code`, `external_id`, `name` and `email`, which the import
+  here and the kiosk's both read. It holds the active people, without visitors or
+  card values.
+
 ### Importing people from a CSV
 
 **Cardholders → Import** creates and updates cardholders and their credentials
@@ -526,15 +541,19 @@ and writes nothing until you have seen the preview.
 
 | Column | Is |
 |---|---|
-| `external_id` or `code` | the employee number |
+| `code` | the person's code in this app. Leave it blank for a new person and one is made |
+| `external_id` | the employee number, or another system's number for them |
 | `name`, `email` | one of them is required for a new person |
 | `status` | `active` or `suspended` |
 | `roles` | access role codes, separated by `;` |
 | `credential_value`, `credential_type`, `credential_status`, `credential_label` | a card. Repeat the person on another row for a second one |
 
-- **Matching** is on the employee number, then the email. With **Update
-  existing**, someone added by hand with only an email gets their number filled
-  in. An email that belongs to a person with a different number is an error.
+- **Matching** is on the first of code, employee number and email that the row
+  fills in. With **Update existing**, someone added by hand with only an email gets
+  their number filled in. A row whose columns point to two different people is an
+  error.
+- **A code never changes.** A new person gets the one in the file, or a generated
+  one. A code nobody has, on someone who already exists, is an error.
 - **Blank cells change nothing** on a person who already exists.
 - **A card never moves between people.** The row is an error that names who has
   it. Move it on the credential's own page.
@@ -543,7 +562,7 @@ and writes nothing until you have seen the preview.
   number. With a full staff list those may be leavers. The import never
   suspends them, because a partial list would lock out everyone it leaves out.
 - **One file can also feed the kiosk.** Each importer skips the other's columns.
-  Use `code` for the employee number. The kiosk's `role` (worker or foreman) and
+  The kiosk's `role` (worker or foreman) and
   `active` mean nothing here: access roles come from `roles`, and only `status`
   suspends a cardholder.
   Fill in the kiosk's columns on every row, a person's second card included,
@@ -661,7 +680,7 @@ route in `request_url`:
 | alarm ack, area arm/disarm/arm-clear (`internal/commandapi`) | `events`, `areas` | `after` is the fields written |
 | badge unlock / arm / disarm / pulse | `portals`, `areas`, `aux_output` | **every attempt, denials included**; `record_id` is the target's *code*, `after.action` names it |
 | visitor mint · revoke, invite, badge preview, holder password change | `cardholders` | `after.action`; never the credential value or a password. A revoke of someone who was checked in adds `after.checkedInAt` and `after.checkedOutFrom` (the location code) |
-| entry-disarm (`internal/disarm`) | `areas` | no request: `actor_email: entry-disarm`, a synthetic `request_url` of `/disarm/grant`, attributed to the cardholder + portal (`after.by_user`, `after.at_portal`) |
+| entry-disarm (`internal/disarm`) | `areas` | no request: `actor_email: entry-disarm`, a synthetic `request_url` of `/disarm/grant`, attributed to the cardholder + portal (`after.user_code`, `after.portal_code`) |
 
 The one-shot disarm release (clearing `areas.arm_override`) and the visitor
 credential sweep (marking `credentials.status` revoked) write no row.

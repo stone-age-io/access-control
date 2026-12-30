@@ -8,7 +8,7 @@ import "time"
 // Report is the full diagnostics snapshot, serialized to /status.json and
 // rendered by the /status HTML template.
 type Report struct {
-	GeneratedAt time.Time        `json:"generatedAt"`
+	GeneratedAt time.Time        `json:"generated_at"`
 	Identity    Identity         `json:"identity"`
 	Build       Build            `json:"build"`
 	Board       *Board           `json:"board,omitempty"` // the ESP32 board only
@@ -16,27 +16,27 @@ type Report struct {
 	Policy      PolicyStatus     `json:"policy"`
 	Portals     []PortalView     `json:"portals"`
 	Fire        []FireStatus     `json:"fire"`
-	AuxOutputs  []AuxLive        `json:"auxOutputs"`
-	AuxInputs   []AuxLive        `json:"auxInputs"`
+	AuxOutputs  []AuxLive        `json:"aux_outputs"`
+	AuxInputs   []AuxLive        `json:"aux_inputs"`
 	Decisions   []DecisionRecord `json:"decisions,omitempty"` // most-recent first; never in Health
 	Alarms      []AlarmRecord    `json:"alarms"`              // most-recent first
 }
 
 // Identity is the controller's configured identity and hardware selection.
 type Identity struct {
-	Controller  string    `json:"controller"`
+	Code        string    `json:"code"`
 	Location    string    `json:"location"`
-	SubjectsApp string    `json:"subjectsApp"`
+	SubjectsApp string    `json:"subjects_app"`
 	Driver      string    `json:"driver"`
 	Model       string    `json:"model"`
 	Reader      string    `json:"reader"`
-	StartedAt   time.Time `json:"startedAt"`
+	StartedAt   time.Time `json:"started_at"`
 	Uptime      string    `json:"uptime"`
 }
 
 // Build is the binary's build provenance, read from the embedded VCS info.
 type Build struct {
-	GoVersion string `json:"goVersion"`
+	GoVersion string `json:"go_version"`
 	Revision  string `json:"revision"`
 	Time      string `json:"time"`
 	Modified  bool   `json:"modified"`
@@ -46,10 +46,10 @@ type Build struct {
 // last started, as ESP-IDF numbers it (esp_reset_reason_t: 1 is power, 3 a
 // restart it asked for itself, 4 to 7 a crash, 9 a supply that dipped).
 type Board struct {
-	FreeRAM     uint32 `json:"freeRam"`
-	LowestRAM   uint32 `json:"lowestRam"` // the least there was since it started
-	FreePSRAM   uint32 `json:"freePsram"`
-	ResetReason uint32 `json:"resetReason"`
+	FreeRAM     uint32 `json:"free_ram"`
+	LowestRAM   uint32 `json:"lowest_ram"` // the least there was since it started
+	FreePSRAM   uint32 `json:"free_psram"`
+	ResetReason uint32 `json:"reset_reason"`
 }
 
 // NATSStatus is the controller's NATS connection health.
@@ -66,7 +66,7 @@ type NATSStatus struct {
 type PolicyStatus struct {
 	Synced   bool           `json:"synced"`
 	State    string         `json:"state"`
-	SyncedAt time.Time      `json:"syncedAt"`
+	SyncedAt time.Time      `json:"synced_at"`
 	Counts   map[string]int `json:"counts"`
 }
 
@@ -85,27 +85,27 @@ type PortalView struct {
 	Door     string `json:"door"`
 	Held     bool   `json:"held"`
 	Override string `json:"override"`
-	AuthOpen bool   `json:"authOpen"`
+	AuthOpen bool   `json:"auth_open"`
 
-	LockRelay       int `json:"lockRelay"`
-	DpsInput        int `json:"dpsInput"`
-	RexInput        int `json:"rexInput"`
-	HeldOpenSeconds int `json:"heldOpenSeconds"`
-	ReaderAddress   int `json:"readerAddress"`
+	LockRelay       int `json:"lock_relay"`
+	DpsInput        int `json:"dps_input"`
+	RexInput        int `json:"rex_input"`
+	HeldOpenSeconds int `json:"held_open_seconds"`
+	ReaderAddress   int `json:"reader_address"`
 
 	// Logical wiring sense the box armed each line with (vs. the board's electrical
 	// polarity). Maglock = fail-safe energize-to-lock; DpsInvert/RexInvert = the
 	// contact reads normally-open (DPS) / normally-closed (REX); RexUnlock = a REX
 	// press also pulses the strike.
 	Maglock   bool `json:"maglock"`
-	DpsInvert bool `json:"dpsInvert"`
-	RexInvert bool `json:"rexInvert"`
-	RexUnlock bool `json:"rexUnlock"`
+	DpsInvert bool `json:"dps_invert"`
+	RexInvert bool `json:"rex_invert"`
+	RexUnlock bool `json:"rex_unlock"`
 }
 
 // FireStatus reports a location's fire-input state (active = alarms suppressed).
 type FireStatus struct {
-	Location string `json:"location"`
+	Location string `json:"location_code"`
 	Active   bool   `json:"active"`
 }
 
@@ -114,21 +114,21 @@ type FireStatus struct {
 // credential value is kept verbatim — confirming the decoded card number is the
 // point of the view.
 type DecisionRecord struct {
-	At     time.Time `json:"at"`
-	Portal string    `json:"portal"`
-	Cred   string    `json:"cred"`
-	User   string    `json:"user"`
-	Allow  bool      `json:"allow"`
-	Reason string    `json:"reason"`
+	At       time.Time `json:"at"`
+	Portal   string    `json:"portal_code"`
+	Cred     string    `json:"cred"`
+	UserCode string    `json:"user_code"`
+	Allow    bool      `json:"allow"`
+	Reason   string    `json:"reason"`
 }
 
 // AlarmRecord is one recent emitted alarm (forced/held/held_clear/no_entry, or an
 // area intrusion), retained
 // for the diagnostics page so door wiring can be verified during install.
 type AlarmRecord struct {
-	At     time.Time `json:"at"`
-	Portal string    `json:"portal"`
-	Kind   string    `json:"kind"`
+	At    time.Time `json:"at"`
+	Thing string    `json:"thing_code"` // the portal, or the area for an intrusion
+	Kind  string    `json:"kind"`
 }
 
 // AuxLive is the runtime's live view of one aux point. Energized applies to

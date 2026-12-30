@@ -91,8 +91,8 @@
 // `cmd.grant` subject — no new subject, no new KV key, no edge change. Publishing a
 // synthetic `.tap` instead would make the audit trail assert that a credential was
 // presented at a reader when it was not; `Tap.Source` exists precisely to keep a
-// physical read distinguishable. The actor is stamped `badge:<cardholderId>` so the
-// resulting event attributes the person rather than an operator.
+// physical read distinguishable. The command names the holder in `user_code`, so
+// the resulting event attributes the person rather than an operator.
 //
 // # Denials are audited here
 //
@@ -380,17 +380,17 @@ func (h *handler) buildMe(ctx context.Context, cardholder *core.Record) (meRespo
 		return resp, nil
 	}
 	now := time.Now().UTC()
-	resp.Portals = h.portalsForBadge(snap, cardholder.Id)
-	resp.Areas = h.areasForBadge(snap, cardholder.Id, now)
-	resp.Outputs = h.outputsForBadge(snap, cardholder.Id)
+	resp.Portals = h.portalsForBadge(snap, cardholder.GetString("code"))
+	resp.Areas = h.areasForBadge(snap, cardholder.GetString("code"), now)
+	resp.Outputs = h.outputsForBadge(snap, cardholder.GetString("code"))
 	return resp, nil
 }
 
 // portalsForBadge resolves the graph's portal codes to display records. A code with
 // no PocketBase row is skipped (mid-rename, or KV ahead of the DB) rather than
 // shown as a door with no name.
-func (h *handler) portalsForBadge(snap *policysnapshot.Snapshot, cardholderID string) []badgePortal {
-	codes := snap.PortalsFor(cardholderID)
+func (h *handler) portalsForBadge(snap *policysnapshot.Snapshot, userCode string) []badgePortal {
+	codes := snap.PortalsFor(userCode)
 	sort.Strings(codes) // PortalsFor iterates a map; give the UI a stable order
 	out := make([]badgePortal, 0, len(codes))
 	for _, code := range codes {
@@ -457,7 +457,7 @@ func (h *handler) unlock(e *core.RequestEvent) error {
 	// tells the caller nothing about their access.
 	if !portal.GetBool("allow_remote_unlock") {
 		h.audit(e, cardholder.Id, portalCode, false, "remote_unlock_not_allowed")
-		h.denyEvent(nil, portal, portalCode, cardholder.Id, "remote_unlock_not_allowed")
+		h.denyEvent(nil, portal, portalCode, cardholder.GetString("code"), "remote_unlock_not_allowed")
 		return e.ForbiddenError("this door cannot be unlocked remotely", nil)
 	}
 
@@ -474,7 +474,7 @@ func (h *handler) unlock(e *core.RequestEvent) error {
 	}
 	if len(creds) == 0 {
 		h.audit(e, cardholder.Id, portalCode, false, "no_credential")
-		h.denyEvent(snap, portal, portalCode, cardholder.Id, "no_credential")
+		h.denyEvent(snap, portal, portalCode, cardholder.GetString("code"), "no_credential")
 		return e.ForbiddenError("no credential is issued to this badge", nil)
 	}
 
@@ -486,7 +486,7 @@ func (h *handler) unlock(e *core.RequestEvent) error {
 	for _, cred := range creds {
 		res := snap.Simulate(cred.GetString("value"), portalCode, now, "")
 		if res.Allow {
-			if err := h.publishGrant(snap, portal, portalCode, cardholder.Id); err != nil {
+			if err := h.publishGrant(snap, portal, portalCode, cardholder.GetString("code")); err != nil {
 				h.log.Error("badge unlock: publish failed", "portal", portalCode, "error", err)
 				return e.InternalServerError("failed to publish command", err)
 			}
@@ -499,7 +499,7 @@ func (h *handler) unlock(e *core.RequestEvent) error {
 	}
 
 	h.audit(e, cardholder.Id, portalCode, false, reason)
-	h.denyEvent(snap, portal, portalCode, cardholder.Id, reason)
+	h.denyEvent(snap, portal, portalCode, cardholder.GetString("code"), reason)
 	h.log.Info("badge remote unlock denied",
 		"portal", portalCode, "cardholder", cardholder.Id, "reason", reason)
 	return e.JSON(http.StatusForbidden, unlockResponse{OK: false, Reason: reason})
@@ -508,16 +508,16 @@ func (h *handler) unlock(e *core.RequestEvent) error {
 // publishGrant emits the same cmd.grant an operator's grant button emits. The
 // location/type come from the policy snapshot when known (it is the graph the
 // decision just used) and fall back to PocketBase otherwise.
-func (h *handler) publishGrant(snap *policysnapshot.Snapshot, portal *core.Record, portalCode, cardholderID string) error {
+func (h *handler) publishGrant(snap *policysnapshot.Snapshot, portal *core.Record, portalCode, userCode string) error {
 	locCode, ptype, err := h.portalAddr(snap, portal, portalCode)
 	if err != nil {
 		return err
 	}
 
 	payload, err := json.Marshal(map[string]any{
-		"seconds": 0, // fall back to the portal's configured pulse
-		"actor":   "badge:" + cardholderID,
-		"reason":  "remote_unlock",
+		"seconds":   0, // fall back to the portal's configured pulse
+		"user_code": userCode,
+		"reason":    "remote_unlock",
 		// So the tap event the controller emits says this was the holder's own
 		// remote unlock, not an operator door-pop. Both arrive as cmd.grant.
 		"source": subjects.SourceBadge,
@@ -538,23 +538,23 @@ func (h *handler) publishGrant(snap *policysnapshot.Snapshot, portal *core.Recor
 // the record of an API call, which is a different question.
 //
 // It names no credential, like every tap event. The badge tier is identity-based — the decision ran
-// over whichever of the person's credentials might grant, and `user` carries who
-// they are, which is the forensically useful fact. This mirrors the controller's command-grant event, which
-// likewise names an actor and no credential.
+// over whichever of the person's credentials might grant, and `user_code` carries
+// who they are, which is the forensically useful fact. This mirrors the controller's command-grant event, which
+// names no credential either.
 //
 // Downstream is safe by construction: the disarm sink requires reason allow_grant,
 // and the notify sink only handles alarm/fire.
-func (h *handler) publishDeny(snap *policysnapshot.Snapshot, portal *core.Record, portalCode, cardholderID, reason string) error {
+func (h *handler) publishDeny(snap *policysnapshot.Snapshot, portal *core.Record, portalCode, userCode, reason string) error {
 	locCode, ptype, err := h.portalAddr(snap, portal, portalCode)
 	if err != nil {
 		return err
 	}
 	payload, err := json.Marshal(map[string]any{
-		"user":   "badge:" + cardholderID,
-		"allow":  false,
-		"reason": reason,
-		"ts":     time.Now().UTC().Format(time.RFC3339),
-		"source": subjects.SourceBadge,
+		"user_code": userCode,
+		"allow":     false,
+		"reason":    reason,
+		"ts":        time.Now().UTC().Format(time.RFC3339),
+		"source":    subjects.SourceBadge,
 	})
 	if err != nil {
 		return err
@@ -589,10 +589,10 @@ func (h *handler) portalAddr(snap *policysnapshot.Snapshot, portal *core.Record,
 // denyEvent emits a denial event, best-effort. A publish failure is logged and
 // swallowed: the denial itself already stands and audit_logs already recorded it,
 // so the response must not depend on the event landing.
-func (h *handler) denyEvent(snap *policysnapshot.Snapshot, portal *core.Record, portalCode, cardholderID, reason string) {
-	if err := h.publishDeny(snap, portal, portalCode, cardholderID, reason); err != nil {
+func (h *handler) denyEvent(snap *policysnapshot.Snapshot, portal *core.Record, portalCode, userCode, reason string) {
+	if err := h.publishDeny(snap, portal, portalCode, userCode, reason); err != nil {
 		h.log.Error("badge unlock: deny event not emitted",
-			"portal", portalCode, "cardholder", cardholderID, "error", err)
+			"portal", portalCode, "userCode", userCode, "error", err)
 	}
 }
 
