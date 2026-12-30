@@ -12,6 +12,8 @@ record for that period, and this file starts where the versioned releases do.
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-29
+
 **Upgrade `accessd` and every controller together.** The policy has new field names,
 so a controller of another version lets go of its doors until it is upgraded too: no
 card opens them, and a maglock may lose its power. Do it while somebody can watch the
@@ -613,7 +615,8 @@ Also found in that audit:
 - **A database created before 2026-07-26**, when `cardholders` became an auth
   collection, cannot migrate onto this schema. Start from a fresh `pb_data`.
 
-[Unreleased]: https://github.com/stone-age-io/access-control/compare/v0.10.1...HEAD
+[Unreleased]: https://github.com/stone-age-io/access-control/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/stone-age-io/access-control/compare/v0.10.1...v0.11.0
 [0.10.1]: https://github.com/stone-age-io/access-control/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/stone-age-io/access-control/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/stone-age-io/access-control/compare/v0.8.0...v0.9.0
